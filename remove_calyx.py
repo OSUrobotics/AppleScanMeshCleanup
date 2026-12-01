@@ -24,6 +24,7 @@ from uv_texture import _CAP_CENTERS, _CAP_RADIUS
 def _remove_and_renumber(vertex_loc: np.ndarray, 
                          vertex_uv: np.ndarray, 
                          vertex_normals: np.ndarray, 
+                         vertex_uv_ids: np.ndarray,
                          face_triangles: np.ndarray, 
                          face_uv_triangles: np.ndarray,
                          face_norm_triangles: np.ndarray,
@@ -59,6 +60,14 @@ def _remove_and_renumber(vertex_loc: np.ndarray,
         new_vertex_uv.append(vertex_uv[vt])
         count_vt += 1
 
+    new_vertex_uv_ids = []
+    for v in vertex_uv_ids:
+        if v in map_vs:
+            new_vertex_uv_ids.append([])
+            uv_ids_orig = vertex_uv_ids[v]
+            for v_uv in uv_ids_orig:
+                new_vertex_uv_ids[-1].append(map_uvs_vs[v_uv])
+
     # Now the normals - there may be no normals at all
     kept_vnorms = set([vn for f in keep_fs for vn in face_norm_triangles[f]])
     map_norm_vs = {}  # Keep track of new vertex ids for renumbering normals
@@ -74,7 +83,7 @@ def _remove_and_renumber(vertex_loc: np.ndarray,
     new_face_triangles = []
     new_face_uv_triangles = []
     new_face_normals = []
-    for f_idx in keep_fs:
+    for f_idx in sorted(keep_fs):
         map_fs[f_idx] = count_f
         new_face_triangles.append([map_vs[vid] for vid in face_triangles[f_idx]])
         new_face_uv_triangles.append([map_uvs_vs[uv] for uv in face_uv_triangles[f_idx]])
@@ -82,7 +91,7 @@ def _remove_and_renumber(vertex_loc: np.ndarray,
         count_f += 1
 
     topology.renumber_faces(map_fs)
-    return (new_vertex_loc, new_vertex_uv, new_vertex_norm, new_face_triangles,
+    return (new_vertex_loc, new_vertex_uv, new_vertex_norm, new_vertex_uv_ids, new_face_triangles,
             new_face_uv_triangles, new_face_normals)
 
 
@@ -147,13 +156,14 @@ def cutout_calyx_and_save(input_path: Path, output_path: Path, seam_path: Path):
                                      vertex_loc=vertex_loc,
                                      vertex_uv=vertex_uv,
                                      vertex_normals=vertex_normals,
+                                     vertex_uv_ids=vert_uv_ids,
                                      face_triangles=face_triangles,
                                      face_uv_triangles=face_uv_triangles,
                                      face_norm_triangles=face_norm_triangles,
                                      kill_faces=kill_faces,
                                      kill_vs=kill_vs    
                                      )
-    new_vertex_loc, new_vertex_uv, new_vertex_norm, new_face_triangles, new_face_uv_triangles, new_face_normals = mesh_back
+    new_vertex_loc, new_vertex_uv, new_vertex_norm, new_vertex_uv_ids, new_face_triangles, new_face_uv_triangles, new_face_normals = mesh_back
 
     input_texture = read_texture(input_path.parent / mtllibs)
     calyx_texture = output_path.parent / input_texture.name

@@ -7,7 +7,7 @@ import math
 import shutil
 from collections import Counter, defaultdict
 from pathlib import Path
-from PIL import Image
+from scipy.spatial import Delaunay
 
 from meshlib import mrmeshnumpy as mn
 from meshlib import mrmeshpy as mm
@@ -19,7 +19,7 @@ from scipy.sparse.linalg import spsolve
 
 from seam_topology import SeamTopology
 from projection_routines import place_in_circle
-from obj_geometry import read_obj, read_texture, write_obj, create_adjacency_structure
+from obj_geometry import read_obj, read_texture, write_obj, create_adjacency_structure, bfs_graph
 from filename_fixing import write_material_file
 from patch_stem_calyx_ring import _color_mesh_by_vertex_type
 from remove_calyx import _remove_and_renumber, _calyx_faces
@@ -79,6 +79,40 @@ def _largest_inscribed_circle(boundary):
     return best_center, best_distance
 
 
+def _place_calyx_vertices_uv(topology: SeamTopology, 
+                             edge_adj,
+                             new_vertex_loc, 
+                             new_vertex_uv,
+                             new_face_triangles,
+                             new_face_uv_triangles):
+    # Rebuild the mesh from the new vertices and faces
+    new_face_triangles_np = np.array(new_face_triangles, dtype=np.int32)
+    new_vertex_loc_np = np.array(new_vertex_loc, dtype=np.float32)
+
+    # BFS from the center vertex
+    calyx_ring_vs_as_set = set(topology.seams["calyx"].vertex_ids)
+    inside_vs = bfs_graph(adjacency=edge_adj, start=topology.bottom_vertex, no_cross_vs=calyx_ring_vs_as_set)
+    faces = topology.face_lists["bottom"]
+    calyx_fs = [face for face in faces if any(vid in inside_vs for vid in new_face_triangles[face])]
+    inside_vs = set(inside_vs) | calyx_ring_vs_as_set
+    x, map_vs, map_back_vs = place_in_circle(mesh=new_mesh, 
+                                             edge_adjacency=edge_adj,
+                                             boundary_vs = topology.seams["calyx"].vertex_ids,
+                                             inside_vs=inside_vs,
+                                             center=topology.bottom_vertex,
+                                             radius=0.5*_CAP_RADIUS)
+    x[:, :] = x + _CAP_CENTERS[1]
+
+    v_set = set()
+    # For the calyx ring vertices, just find the corresponding vertex texture id and put it there
+    for face in calyx_fs:
+        # Get the face vertex vt ids
+        for vt_id, vid in zip(new_face_uv_triangles[face], new_face_triangles[face]):
+            print(f"Placing vertex {vt_id} {vid} at {x[map_vs[vid]]}")
+            new_vertex_uv[vt_id] = x[map_vs[vid]]  
+            v_set.add(vt_id)
+
+
 def _ordered_calyx_boundary(ring, faces, calyx_fids):
     """Order the saved ring by the edges bordering the removed faces."""
     counts = Counter(
@@ -109,107 +143,57 @@ def _ordered_calyx_boundary(ring, faces, calyx_fids):
     return ordered
 
 
-def _delaunay_patch(points, triangles, sign, tolerance, scale):
-    """Improve interior edges while keeping the calyx boundary fixed."""
-    triangles = np.asarray(triangles, dtype=int).copy()
-    while True:
-        edges = {}
-        for index, face in enumerate(triangles):
-            for a, b in zip(face, np.roll(face, -1)):
-                edges.setdefault(tuple(sorted((int(a), int(b)))), []).append(index)
-        changed = False
-        for incident in edges.values():
-            if len(incident) != 2:
-                continue
-            first, second = incident
-            face = triangles[first]
-            other = triangles[second]
-            shared = set(face) & set(other)
-            for i in range(3):
-                a, b, c = map(int, (face[i], face[(i + 1) % 3], face[(i + 2) % 3]))
-                if a in shared and b in shared:
-                    break
-            d = next(int(v) for v in other if v not in shared)
-            replacement = np.array([[c, a, d], [c, d, b]])
-            if any(sign * _cross(*points[tri]) <= tolerance for tri in replacement):
-                continue
-            pa, pb, pc = points[[a, b, c]] - points[d]
-            determinant = (np.dot(pa, pa) * (pb[0] * pc[1] - pb[1] * pc[0])
-                           - np.dot(pb, pb) * (pa[0] * pc[1] - pa[1] * pc[0])
-                           + np.dot(pc, pc) * (pa[0] * pb[1] - pa[1] * pb[0]))
-            if sign * determinant <= scale ** 4 * 1e-12:
-                continue
-            triangles[first], triangles[second] = replacement
-            changed = True
-            break
-        if not changed:
-            return triangles
+def _delaunay_patch(points_xz, boundary_vs: list[int], boundary_uv_vs: list[int], v_offset: int, v_uv_offset: int):
+    """Use delauny triangulation to place the triangles"""
+    tris = Delaunay(points_xz)
+    new_faces = []
+    new_uv_faces = []
+    # Keep only the faces that are clockwise with the boundary
+    # First find the overall direction of the boundary
+    n_bdry = len(boundary_vs)
+    for simplex in tris.simplices:
+        new_face_ids = []
+        new_face_uv_ids = []
+        for s_id in simplex:
+            if s_id < n_bdry:
+                new_face_ids.append(boundary_vs[s_id])
+                new_face_uv_ids.append(boundary_uv_vs[s_id])
+            else:
+                new_face_ids.append(s_id + v_offset - n_bdry)
+                new_face_uv_ids.append(s_id + v_uv_offset - n_bdry)
+            
+        new_faces.append(new_face_ids)
+        new_uv_faces.append(new_face_uv_ids)
+    return new_faces, new_uv_faces
 
+def _smooth_boundary(edge_adj, vertex_locs, boundary_vs: list[int], iterations: int = 1):
+    """Smooth the boundary vertices by averaging with their neighbors."""
+    expand_vs = set(boundary_vs)
+    for v in boundary_vs:
+        for n in edge_adj[v]:
+            expand_vs.add(n)
+    for _ in range(iterations):
+        new_locs = vertex_locs.copy()
+        for v in expand_vs:
+            neighbors = edge_adj[v]
+            avg_loc = np.mean([vertex_locs[n] for n in neighbors], axis=0)
+            new_locs[v] = avg_loc
+        vertex_locs = new_locs
+    return vertex_locs
 
-def _fit_and_relax_patch_uvs(vertices, uv_points, triangles, ring_count, center_xz,
-                             circle_radius, center_uv, uv_sign):
-    """Fit a similarity to the ring, then relax the interior with the ring fixed."""
-    relative_xz = vertices[:, [0, 2]] - center_xz
-    ring_uv = uv_points[:ring_count] - center_uv
-    u, _, vt = np.linalg.svd(relative_xz[:ring_count].T @ ring_uv)
-    desired_orientation = np.sign(
-        sum(_cross(center_xz, vertices[i, [0, 2]], vertices[(i + 1) % ring_count, [0, 2]])
-            for i in range(ring_count))
-    ) * uv_sign
-    orientation = np.linalg.det(u @ vt)
-    rotation = u @ np.diag([1, desired_orientation * orientation]) @ vt
-    rotated = relative_xz @ rotation
-    fit_scale = 0.45 * _CAP_RADIUS / circle_radius
-
-    def valid(candidate):
-        return np.all(np.linalg.norm(candidate[ring_count:] - center_uv, axis=1)
-                      <= 0.45 * _CAP_RADIUS)
-
-    def move_toward(target):
-        step = 1.0
-        while step >= 2 ** -40:
-            candidate = uv_points.copy()
-            candidate[ring_count:] += step * (target - uv_points[ring_count:])
-            if valid(candidate):
-                return candidate
-            step *= 0.5
-        raise ValueError("Cannot relax the calyx grid inside its UV circle.")
-
-    uv_points = uv_points.copy()
-    uv_points[ring_count:] = center_uv + fit_scale * rotated[ring_count:]
-    if not valid(uv_points):
-        raise ValueError("Calyx grid must fit inside its UV circle.")
-    adjacency = [set() for _ in vertices]
-    for a, b, c in triangles:
-        for v, w in ((a, b), (b, c), (c, a)):
-            adjacency[v].add(w)
-            adjacency[w].add(v)
-    for _ in range(4):
-        target = []
-        for vertex in range(ring_count, len(vertices)):
-            neighbors = sorted(adjacency[vertex])
-            lengths = np.linalg.norm(vertices[neighbors] - vertices[vertex], axis=1)
-            if not len(neighbors) or np.any(lengths <= 0):
-                raise ValueError("Calyx patch has isolated or coincident vertices.")
-            weights = 1 / lengths
-            target.append(np.average(uv_points[neighbors], axis=0, weights=weights))
-        target = np.asarray(target)
-        uv_points = move_toward(target)
-    return uv_points
-
-
-def _grid_patch(vertex_locs, vertex_uvs, face_vertex_ids, face_vertex_uv_ids, calyx_boundary, center_loc):
+def _grid_patch(topology: SeamTopology, vertex_locs, vertex_uvs, face_vertex_ids, face_vertex_uv_ids, calyx_boundary, calyx_uv_boundary, center_loc):
     """Build the geometry patch with its new UV vertices inside the existing UV ring."""
-    vertex_locs = np.asarray(vertex_locs, dtype=float)
-    boundary = []
+    boundary_locs_xz = []
+    boundary_locs_y = []
     for v in calyx_boundary:
-        boundary.append([vertex_locs[v][0], vertex_locs[v][2]])
-    boundary = np.array(boundary)   
-    scale = float(np.max(np.ptp(boundary, axis=0)))
+        boundary_locs_xz.append([vertex_locs[v][0], vertex_locs[v][2]])
+        boundary_locs_y.append(vertex_locs[v][1])
+    boundary_locs_xz_np = np.array(boundary_locs_xz)   
+    scale = float(np.max(np.ptp(boundary_locs_xz_np, axis=0)))
     if scale <= 0:
         raise ValueError("Calyx ring has no XZ extent.")
     tolerance = scale * scale * 1e-10
-    area = sum(_cross(np.zeros(2), boundary[i], boundary[(i + 1) % len(calyx_boundary)])
+    area = sum(_cross(np.zeros(2), boundary_locs_xz_np[i], boundary_locs_xz_np[(i + 1) % len(calyx_boundary)])
                for i in range(len(calyx_boundary)))
     if abs(area) <= tolerance:
         raise ValueError("Calyx ring has zero projected area.")
@@ -218,162 +202,77 @@ def _grid_patch(vertex_locs, vertex_uvs, face_vertex_ids, face_vertex_uv_ids, ca
     if center_loc.shape != (3,) or not np.isfinite(center_loc).all():
         raise ValueError("Calyx ring must have a finite 3D center.")
 
-    calyx_face_indices = []
-    vertex_uv_map = {}
-    for i, face in enumerate(face_vertex_ids):
-        for v, uv in zip(face, face_vertex_uv_ids[i]):
-            vertex_uv_map[v] = vertex_uvs[uv]
-    calyx_face_indices = np.asarray(calyx_face_indices, dtype=int)
+    center_xz, circle_radius = _largest_inscribed_circle(boundary_locs_xz)
 
-    ring_uvs = np.array([vertex_uv_map[v] for v in calyx_boundary])
-    center_uv = _CAP_CENTERS[1]
-    uv_area = sum(_cross(np.zeros(2), ring_uvs[i], ring_uvs[(i + 1) % len(calyx_boundary)])
-                  for i in range(len(calyx_boundary)))
-    if abs(uv_area) <= 1e-14:
-        raise ValueError("The calyx ring has zero UV area.")
-    uv_sign = 1 if uv_area > 0 else -1
-    center_xz, circle_radius = _largest_inscribed_circle(boundary)
+    # This creates a grid with edges roughly twice the length of the spacing of the calyx boundary
+    boundary_edge_lens = np.linalg.norm(np.roll(boundary_locs_xz_np, -1, axis=0) - boundary_locs_xz_np, axis=1)
+    avg_boundary_edge_len = np.mean(boundary_edge_lens)
+    spacing = 2.0 * avg_boundary_edge_len
+    n_grid = math.ceil(2 * circle_radius / spacing)
 
-    points = list(boundary)
-    remaining = list(range(len(calyx_boundary)))
-    triangles = []
-    while len(remaining) > 3:
-        for i, current in enumerate(remaining):
-            a, b, c = remaining[i - 1], current, remaining[(i + 1) % len(remaining)]
-            if sign * _cross(points[a], points[b], points[c]) <= tolerance:
-                continue
-            if any(
-                min(sign * _cross(points[a], points[b], points[p]),
-                    sign * _cross(points[b], points[c], points[p]),
-                    sign * _cross(points[c], points[a], points[p])) >= -tolerance
-                for p in remaining if p not in (a, b, c)
-            ):
-                continue
-            triangles.append((a, b, c))
-            remaining.pop(i)
-            break
+    avg_y = np.array(boundary_locs_y).mean()
+    center_y = avg_y + 2.0
+    def is_inside_circle(point_xz):
+        # Find the closest point on the boundary and see if the distance to that point from
+        # the center is less than that distance
+        dist_boundary = np.linalg.norm(boundary_locs_xz_np - point_xz, axis=1)
+        closest_pt = np.argmin(dist_boundary)
+        dist_point_center = np.linalg.norm(point_xz - center_xz)
+        dist_bdry_point_center = np.linalg.norm(boundary_locs_xz_np[closest_pt] - center_xz)    
+        if np.isclose(dist_bdry_point_center, 0):
+            t_along = 0.0
         else:
-            raise ValueError("Calyx ring is self-intersecting or cannot be triangulated in XZ.")
-    triangles.append(tuple(remaining))
+            t_along = dist_point_center / dist_bdry_point_center
+        y = (1 - t_along) * center_y + t_along * boundary_locs_y[closest_pt]
+        return dist_point_center < dist_bdry_point_center - avg_boundary_edge_len, y
 
-    grid_size = max(3, len(calyx_boundary) // 10)
-    spacing = 2 * circle_radius / grid_size
-
-    def insert(point_xz, required=False):
-        matches = []
-        for index, (a, b, c) in enumerate(triangles):
-            triangle = (a, b, c)
-            geom_crosses = np.array([
-                sign * _cross(points[a], points[b], point_xz),
-                sign * _cross(points[b], points[c], point_xz),
-                sign * _cross(points[c], points[a], point_xz),
-            ])
-            if np.min(geom_crosses) >= -tolerance:
-                matches.append((index, triangle, geom_crosses))
-
-        if (not matches or any(
-                np.linalg.norm(point_xz - points[v]) <= scale * 1e-9
-                for _, triangle, _ in matches for v in triangle
-        )):
-            if required:
-                raise ValueError("Calyx center must be inside the projected ring.")
-            return None
-        new_index = len(points)
-        replacement = []
-        for _, triangle, geom_crosses in matches:
-            for edge in range(3):
-                if geom_crosses[edge] > tolerance:
-                    replacement.append((triangle[edge], triangle[(edge + 1) % 3], new_index))
-        if not replacement:
-            if required:
-                raise ValueError("Calyx center lies on the boundary of the projected ring.")
-            return None
-        for index, *_ in reversed(matches):
-            triangles.pop(index)
-        points.append(point_xz)
-        triangles.extend(replacement)
-        return new_index
-
-    edge_vectors = np.roll(boundary, -1, axis=0) - boundary
-    edge_lengths = np.sum(edge_vectors * edge_vectors, axis=1)
-    if np.any(edge_lengths <= tolerance):
-        raise ValueError("Calyx ring has coincident vertices.")
-    grid_extent = math.ceil(grid_size / 2)
+    grid_extent = math.ceil(n_grid / 2)
     center_vid = None
+    indx_start_new_loc = len(vertex_locs)
+    indx_start_new_uv = len(vertex_uvs)
+    new_grid_vertex_ids = []
     for x in range(-grid_extent, grid_extent + 1):
         for z in range(-grid_extent, grid_extent + 1):
             point = center_xz + spacing * np.array([x, z])
-            if np.linalg.norm(point - center_xz) < circle_radius * (1 - 1e-8):
+            b_inside, y = is_inside_circle(point)
+            if b_inside:
                 if x == 0 and z == 0:
-                    center_vid = len(points)
-                insert(point)
-    points = np.asarray(points)
-    triangles = _delaunay_patch(points, triangles, sign, tolerance, scale)
+                    topology.bottom_vertex = len(vertex_locs)
+                new_grid_vertex_ids.append(len(vertex_locs))
+                vertex_locs.append([point[0], y, point[1]])
+                vertex_uvs.append([0, 0])
+                boundary_locs_xz.append([point[0], point[1]])
+                boundary_locs_y.append(y)
+    points_xz = np.asarray(boundary_locs_xz)
+    # Neaten up the calyx boundary circle so that the delauny works better - this doesn't
+    #. actually move the vertex locs, it's just for triangulation
+    for indx in range(0, len(calyx_boundary)):
+        theta = np.atan2(points_xz[indx][1] - center_xz[1], points_xz[indx][0] - center_xz[0])
+        #print(f"before {points_xz[indx]}", end=" ")
+        points_xz[indx, 0] = circle_radius * math.cos(theta) + center_xz[0]
+        points_xz[indx, 1] = circle_radius * math.sin(theta) + center_xz[1]
+        #print(f"after {points_xz[indx]}")
+    # Create triangles based on the delaunay triangulation of the points in the xz-plane.
+    triangles_vid, traingles_uvid = _delaunay_patch(points_xz, calyx_boundary, calyx_uv_boundary, v_offset=indx_start_new_loc, v_uv_offset=indx_start_new_uv)
 
-    # Interpolate height over the geometry patch.
-    fixed_y = np.concatenate((vertex_locs[calyx_boundary, 1], [float(np.mean(vertex_locs[calyx_boundary, 1]))]))
-    adjacency = [set() for _ in points]
-    for a, b, c in triangles:
-        for v, w in ((a, b), (b, c), (c, a)):
-            adjacency[v].add(w)
-            adjacency[w].add(v)
-    n_fixed = len(fixed_y)
-    rows, cols, data = [], [], []
-    rhs = np.zeros(len(points) - n_fixed)
-    for vertex in range(n_fixed, len(points)):
-        row = vertex - n_fixed
-        rows.append(row)
-        cols.append(row)
-        data.append(len(adjacency[vertex]))
-        for neighbor in adjacency[vertex]:
-            if neighbor < n_fixed:
-                rhs[row] += fixed_y[neighbor]
-            else:
-                rows.append(row)
-                cols.append(neighbor - n_fixed)
-                data.append(-1)
-    if len(rhs):
-        heights = np.concatenate((fixed_y, spsolve(coo_matrix((data, (rows, cols)),
-                                                               shape=(len(rhs), len(rhs))).tocsr(), rhs)))
-    else:
-        heights = fixed_y
-    patch_vertices = np.column_stack((points[:, 0], heights, points[:, 1]))
-    # Intersect each center-to-grid ray with the ring so the offset vanishes at its boundary.
-    for index in range(len(calyx_boundary), len(points)):
-        direction = points[index] - center_xz
-        if index == len(calyx_boundary):
-            patch_vertices[index, 1] += 2
-            continue
-        relative = boundary - center_xz
-        denominator = direction[0] * edge_vectors[:, 1] - direction[1] * edge_vectors[:, 0]
-        valid = np.abs(denominator) > scale * scale * 1e-12
-        distances = np.full(len(boundary), np.inf)
-        segment_positions = np.full(len(boundary), np.inf)
-        distances[valid] = (relative[valid, 0] * edge_vectors[valid, 1]
-                            - relative[valid, 1] * edge_vectors[valid, 0]) / denominator[valid]
-        segment_positions[valid] = (relative[valid, 0] * direction[1]
-                                    - relative[valid, 1] * direction[0]) / denominator[valid]
-        hits = distances[(distances >= 1 - 1e-9) & (segment_positions >= -1e-9)
-                         & (segment_positions <= 1 + 1e-9)]
-        if not len(hits):
-            #  The center vertex
-            patch_vertices[index, 1] += 2.0
-        else:
-            radius_ratio = min(1.0, 1.0 / float(np.min(hits)))
-            patch_vertices[index, 1] += 2 * (1 - radius_ratio * radius_ratio)
-    triangles = np.asarray(triangles, dtype=int)
-    uv_points = np.vstack((ring_uvs, np.zeros((len(points) - len(calyx_boundary), 2))))
-    #uv_points = _fit_and_relax_patch_uvs(
-    #    patch_vertices, uv_points, triangles, len(calyx_boundary), center_xz,
-    #    circle_radius, center_uv, uv_sign
-    #)
-    if sign < 0:
-        triangles = triangles[:, [0, 2, 1]]
+    new_mesh = mn.meshFromFacesVerts(
+        np.array(triangles_vid), np.array(vertex_locs), duplicateNonManifoldVertices=False
+    )
+    # Create the new adjacency structure for the rebuilt mesh
+    edge_adj = create_adjacency_structure(mesh=new_mesh, no_cross_vs=set(topology.seams["bottom"].vertex_ids))
+    _smooth_boundary(edge_adj=edge_adj, vertex_locs=vertex_locs, boundary_vs=calyx_boundary, iterations=2)
+    for tri in triangles_vid:
+        face_vertex_ids.append(tri)
+    for tri in traingles_uvid:
+        face_vertex_uv_ids.append(tri)
+    _place_calyx_vertices_uv(topology=topology,
+                             edge_adj=edge_adj,
+                             new_vertex_loc=vertex_locs, 
+                             new_vertex_uv=vertex_uvs, 
+                             new_face_triangles=face_vertex_ids, 
+                             new_face_uv_triangles=face_vertex_uv_ids)
 
-    for indx in range(0, len(ring_uvs)):
-        print(f"Calyx boundary vertex {ring_uvs[indx]}: {uv_points[indx]}")
-    return patch_vertices, uv_points, triangles, center_vid
-
+    return
 
 def remove_calyx_and_save(input_path, output_path, seam_path):
     vertex_loc, vertex_uv, vert_uv_ids, vertex_normals, face_triangles, face_uv_triangles, face_norm_triangles, mtllibs = read_obj(input_path)
@@ -402,85 +301,28 @@ def remove_calyx_and_save(input_path, output_path, seam_path):
                                      vertex_loc=vertex_loc,
                                      vertex_uv=vertex_uv,
                                      vertex_normals=vertex_normals,
+                                     vertex_uv_ids=vert_uv_ids,
                                      face_triangles=face_triangles,
                                      face_uv_triangles=face_uv_triangles,
                                      face_norm_triangles=face_norm_triangles,
                                      kill_faces=calyx_faces,
                                      kill_vs=calyx_vs
                                      )
-    new_vertex_loc, new_vertex_uv, new_vertex_norm, new_face_triangles, new_face_uv_triangles, new_face_normals = mesh_back
+    new_vertex_loc, new_vertex_uv, new_vertex_norm, new_vertex_uv_ids, new_face_triangles, new_face_uv_triangles, new_face_normals = mesh_back
 
     ring = topology.seams["calyx"].vertex_ids
-    patch_result = _grid_patch(vertex_locs=new_vertex_loc,
-                            vertex_uvs=new_vertex_uv,
-                            face_vertex_ids=new_face_triangles,
-                            face_vertex_uv_ids=new_face_uv_triangles,
-                            calyx_boundary=ring,
-                            center_loc=topology.seams["calyx"].center
-                        )
-    patch_vertices, patch_uvs, patch_faces, center_vid = patch_result
-
-    n_ring = len(ring)
-    map_v = {}
-    map_uv = {}
-    calyx_ring_vs = set(ring)
-    # Search through the faces for the ring vertices and copy in the corresponding UV indices
-    for f_indx, f_vid in enumerate(new_face_triangles):
-        for v_indx, v_id in enumerate(f_vid):
-            if v_id in calyx_ring_vs:
-                uv_index = new_face_uv_triangles[f_indx][v_indx]
-                uv_pt = new_vertex_uv[uv_index]
-                map_uv[v_id] = uv_index
-    for vid in ring:
-        if vid not in map_uv:
-            print(f"UV mapping for vertex {vid} not found.")
-    for indx in range(0, n_ring):
-        map_v[indx] = ring[indx]
-
-    indx_offset_vid = len(new_vertex_loc) - len(ring)
-    indx_offset_uv = len(new_vertex_uv) - len(ring)
-    for loc in patch_vertices[n_ring:]:
-        new_vertex_loc.append(loc)
-    for uv in patch_uvs[n_ring:]:
-        new_vertex_uv.append(uv)
-
-    for face in patch_faces:
-        new_face = []
-        for vertex in face:
-            if vertex in map_v:
-                new_face.append(map_v[vertex])
-            else:
-                new_face.append(indx_offset_vid + int(vertex))
-        new_face_triangles.append(new_face)
-        new_face_uv = []
-        for vertex in face:
-            if vertex < len(ring):
-                uv_indx = map_uv[ring[vertex]]
-                print(f"{patch_uvs[vertex]}: {new_vertex_uv[uv_indx]}")
-                new_face_uv.append(uv_indx)
-            else:
-                new_face_uv.append(indx_offset_uv + int(vertex))
-        new_face_uv_triangles.append(new_face_uv)
-
-    topology.bottom_vertex = indx_offset_vid + center_vid
-
-
-    new_face_triangles_np = np.array(new_face_triangles, dtype=np.int32)
-    new_vertex_loc_np = np.array(new_vertex_loc, dtype=np.float32)
-    new_mesh = mn.meshFromFacesVerts(
-        new_face_triangles_np, new_vertex_loc_np, duplicateNonManifoldVertices=False
-    )
-    edge_adj = create_adjacency_structure(mesh=new_mesh)    
-
-    new_vert_ids = [indx for indx in range(indx_offset_vid, len(new_vertex_loc))]
-    x, map_vs, map_back_vs = place_in_circle(mesh=new_mesh, 
-                                             boundary_vs = topology.seams["calyx"].vertex_ids,
-                                             inside_vs=new_vert_ids,
-                                             center=_CAP_CENTERS[1],
-                                             radius=0.5*_CAP_RADIUS)
-    offset_x = len(ring)
-    for indx, vid in enumerate(new_vert_ids):
-        new_vertex_uv[vid, :] = x[indx + offset_x, :]
+    ring_uv = [new_vertex_uv_ids[vid][0] for vid in ring]
+    for uv_id in ring_uv:
+        print(new_vertex_uv[uv_id])
+    _grid_patch(topology=topology,
+                vertex_locs=new_vertex_loc,
+                vertex_uvs=new_vertex_uv,
+                face_vertex_ids=new_face_triangles,
+                face_vertex_uv_ids=new_face_uv_triangles,
+                calyx_boundary=ring,
+                calyx_uv_boundary=ring_uv,
+                center_loc=topology.seams["calyx"].center
+                )
 
 
     output_path = Path(output_path)
