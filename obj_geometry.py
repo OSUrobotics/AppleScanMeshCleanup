@@ -20,6 +20,7 @@ def read_obj(input_path: Path):
     face_vids = []
     face_tex_ids = []
     face_norm_ids = []
+    b_has_normals = False
     # Mapping from vertex index to list of associated UV coordinates
     vert_uv_ids = {}  # List of UV coordinates corresponding to each vertex in the faces
     for i in range(len(vert_locs)):
@@ -61,13 +62,14 @@ def read_obj(input_path: Path):
                 uv_face.append(uv_index - 1)
                 if norm_index != -1:
                     norm_face.append(norm_index - 1)
+                    b_has_normals = True
                 if v_index -1 not in vert_uv_ids:
                     vert_uv_ids[v_index - 1] = [uv_index - 1]
                 else:
                     vert_uv_ids[v_index - 1].append(uv_index - 1)
             face_vids.append(face)
             face_tex_ids.append(uv_face)
-            if norm_face[0] != -1:
+            if len(norm_face) != 0:
                 face_norm_ids.append(norm_face)
         elif parts[0] == "mtllib":
             mtllibs.extend(shlex.split(line)[1:])
@@ -91,8 +93,6 @@ def read_obj(input_path: Path):
         raise ValueError(f"Face vertex index is out of range in {input_path}.")
     if face_uv_triangles.min() < 0 or face_uv_triangles.max() >= len(vertex_uv):
         raise ValueError(f"Face UV index is out of range in {input_path}.")
-    if face_norm_triangles.min() < 0 or face_norm_triangles.max() >= len(vertex_normals):
-        raise ValueError(f"Face normal index is out of range in {input_path}.")
     if len(mtllibs) != 1:
         raise ValueError(f"Expected exactly one OBJ material library in {input_path}.")
 
@@ -263,7 +263,7 @@ def write_obj(output_path: Path,
               texture_name: str,
               material_name: str):
 
-    b_has_normals = vertex_normals is not None and len(vertex_normals) > 0
+    b_has_normals = vertex_normals is not None and len(vertex_normals) > 0 and len(face_norm_triangles) > 0
     with output_path.open("w", encoding="utf-8", newline="\n") as obj_file:
         obj_file.write(f"mtllib {material_name}\n")
         obj_file.write(f"o {texture_name}\n")
@@ -275,15 +275,15 @@ def write_obj(output_path: Path,
             obj_file.write(f"vn {n[0]:.9g} {n[1]:.9g} {n[2]:.9g}\n")
 
         obj_file.write(f"usemtl material_0\n")
-        for tri, uv_tri, norm_tri in zip(triangles, uv_triangles, face_norm_triangles):
-            obj_file.write("f")
-            if b_has_normals:
+        if b_has_normals:
+            for tri, uv_tri, norm_tri in zip(triangles, uv_triangles, face_norm_triangles):
+                obj_file.write("f")
                 for vi, uvi, ni in zip(tri, uv_tri, norm_tri):
-                    if b_has_normals:
-                        obj_file.write(f" {vi+1}/{uvi+1}/{ni+1}")
-                    else:
-                        obj_file.write(f" {vi+1}/{uvi+1}")
-            else:
+                    obj_file.write(f" {vi+1}/{uvi+1}/{ni+1}")
+                obj_file.write("\n")
+        else:
+            for tri, uv_tri in zip(triangles, uv_triangles):
+                obj_file.write("f")
                 for vi, uvi in zip(tri, uv_tri):
                     obj_file.write(f" {vi+1}/{uvi+1}")
-            obj_file.write("\n")
+                obj_file.write("\n")

@@ -316,6 +316,8 @@ def _use_uv_edge_lengths(edge_adjacency, vertex_uvs, face_vertex_indices, face_t
 
 def normalize_uv_projection(input_path: Path, output_path: Path, seam_path: Path) -> Path:
     """Normalize one textured OBJ using matching seam topology in seam_path."""
+    if "_patch" in input_path.stem:
+        return None
     input_path, seam_path, output_path = Path(input_path), Path(seam_path), Path(output_path)
     if input_path.resolve() == output_path.resolve():
         raise ValueError("The output OBJ must differ from the input OBJ.")
@@ -372,6 +374,7 @@ def normalize_uv_projection(input_path: Path, output_path: Path, seam_path: Path
     # Now copy the texture over by warping the faces to the new UV locations
     # For each of the original faces in each of the regions, get the new UV coordinates from the mapped locations
 
+    """
     # Do the actual texture copy
     f_failed = _warp_texture(texture_path=texture_path, 
                              output_texture=output_texture, 
@@ -404,7 +407,7 @@ def normalize_uv_projection(input_path: Path, output_path: Path, seam_path: Path
                 if vid in topology.seams["side"].vertex_ids:
                     print(f" Vertex {vid} is in side seam")
         print(f"Failed to warp {len(f_failed)} faces: {f_failed}")
-
+    """
     # This is just a straight copy - nothing should have changed
     with output_seams.open("w", encoding="utf-8") as stream:
         json.dump(topology.to_dict(), stream)

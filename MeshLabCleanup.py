@@ -464,7 +464,7 @@ def parameterize_mesh(input_path: Path, output_path: Path) -> Path:
     )
 
     # 5. Save the patched mesh
-    patch_path = output_path.with_name(output_path.stem + "_patch" + output_path.suffix)
+    patch_path = output_path.with_name(output_path.stem + "_patch.ply")
     save_settings = mm.SaveSettings()
     mm.saveMesh(patched_mesh, str(patch_path), save_settings)
     print("patched mesh topology")
@@ -486,44 +486,6 @@ def parameterize_mesh(input_path: Path, output_path: Path) -> Path:
     print(f"Number of vertices in the output mesh: {n_vs2}")
 
 
-def reparameterize_and_remove_calyx(input_path: Path, output_path: Path) -> Path:
-    print("Full mesh topology")
-    print_mesh_topology(input_path, b_check=False)
-
-    intermediate_path = output_path.parent / "FullResParameterize" / (output_path.stem + output_path.suffix)  
-    intermediate_path.parent.mkdir(parents=True, exist_ok=True)
-    
-    seam_topology_path = input_path.with_name(input_path.stem + "_seam_topology.json")
-    with open(seam_topology_path, "r") as handle:
-        seam_topology = SeamTopology.from_dict(json.load(handle))
-
-    lines, _, uv_faces, _ = read_obj(input_path)
-    vertices, faces = _vertex_geometry(lines, uv_faces, input_path)
-    mesh = mn.meshFromFacesVerts(
-        faces.astype(np.int32), vertices.astype(np.float32), duplicateNonManifoldVertices=False
-    )
-    # Patch the stem connection with a ring of vertices and add a split ring around the calyx region
-    # Also computes the size of the ring for the bottom part of the apple and center points
-    patched_mesh = patch_stem_and_ring_calyx(
-        mesh=mesh, seam_topology=seam_topology, output_path=intermediate_path, b_do_debug=True
-    )
-
-    # 5. Save the patched mesh
-    reconstruct_uv_by_projection(source_mesh=input_path,
-                                 target_mesh=patched_mesh,
-                                 seam_topology=seam_topology,
-                                 output_path=intermediate_path)
-    
-    # Write seam topology class to a JSON file
-    seam_topology_path = intermediate_path.with_name(intermediate_path.stem + "_seam_topology.json")
-    with open(seam_topology_path, "w") as handle:
-        json.dump(seam_topology.to_dict(), handle)
-
-    # Now read back in and do the remove calyx
-    remove_calyx(input_path=intermediate_path, output_path=output_path, seam_path=intermediate_path.parent)
-    return output_path
-
-
 def process_meshes(
     input_dir,
     output_dir,
@@ -531,7 +493,7 @@ def process_meshes(
     new_tag_output_filename=None,
     prompt_overwrite_older=False,
     replace_existing_outputs=True,
-    input_extensions=(".obj", ".ply", ".stl"),
+    input_extensions=(".obj",),
 ):
     input_dir = Path(input_dir)
     output_dir = Path(output_dir)

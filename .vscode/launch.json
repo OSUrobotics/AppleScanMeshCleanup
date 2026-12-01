@@ -168,6 +168,19 @@
             ]
         },
         {
+            "name": "Debug cutout calyx (all)",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "main.py",
+            "console": "internalConsole",
+            "args": [
+                "--root-dir",
+                "/Users/cindygrimm/PycharmProjects/data/ScannedModels/ProsserEnvyApples",
+                "--operation",
+                "cutout_calyx",
+            ]
+        },
+        {
             "name": "Debug align meshes (all)",
             "type": "debugpy",
             "request": "launch",

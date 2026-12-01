@@ -13,9 +13,11 @@ Directories
            - it is safe to overwrite these
    Parameterized : Derived from Voxelized by adding the cylindrical parameterization.
            - it is safe to overwrite these
-   BlenderTextured : Manually Bake the texture map from the meshlabcleaned and clean up the stem texture
+   NormalizedTexture : Derived from Parameterized by normalizing UV charts
+           - it is safe to overwrite these    
+   BlenderRebaked : Bake the texture map from the NormalizedTexture and (manually) clean up the stem texture
+           - it is safe to overwrite these, until you re-paint the texture manually.
    CheckTopology : Check the topology of the mesh using the seam topology.
-   NormalizedTexture : Normalize UV charts and warp the rebaked texture using seams from Parameterized
    Final : Generate Hi and Low res meshees from BlenderTextured.
    """
 from MeshLabCleanup import (
@@ -24,7 +26,6 @@ from MeshLabCleanup import (
     downsample_mesh,
     parameterize_mesh,
     process_meshes,
-    reparameterize_and_remove_calyx,
     voxelize_mesh,
     _rename_mesh
 )
@@ -65,7 +66,7 @@ def parse_args():
     parser.add_argument(
         "--operation",
         required=True,
-        choices=(*MLX_SCRIPTS, "rename", "parameterize", "parameterize_fullres", "normalize_uv_projection", "bake_textures", "align_meshes", "downsample", "remove_calyx", "check_topology", "pad_texture_map"),
+        choices=(*MLX_SCRIPTS, "rename", "parameterize", "parameterize_fullres", "normalize_uv_projection", "bake_textures", "align_meshes", "downsample", "cutout_calyx", "remove_calyx", "check_topology", "pad_texture_map"),
         help="Operation to run; selects the input/output directories.",
     )
     parser.add_argument(
@@ -139,6 +140,7 @@ def main():
         # Starts with xFullResx and puts xFullResx into the cleaned directory
         input_dir = root_dir / "OriginalRevoScans"
         output_dir = root_dir / "MeshLabCleaned"
+        # You will need to manually remove the stem and place them in this directory
         stem_dir = root_dir / "BlenderStemRemoved"
         if not os.path.exists(stem_dir):
             os.makedirs(stem_dir)
@@ -157,22 +159,72 @@ def main():
             voxelize_mesh,
         )
     elif args.operation == "parameterize":
-        # The meshes labeled _voxel are parameterized with cylindrical coordinates
+        # Take the meshes in voxelized and parameterize them with cylindrical coordinates
         input_dir = root_dir / "Voxelized"
         output_dir = root_dir / "Parameterized"
         process_file = partial(
             parameterize_mesh,
         )
-    elif args.operation == "parameterize_fullres":
-        # The meshes labeled _voxel are parameterized with cylindrical coordinates
-        input_dir = root_dir / "FullRes"
-        output_dir = root_dir / "ParameterizedFullRes"
+    elif args.operation == "normalize_uv_projection":
+        # Stretch the UV charts from parameterized out to circles and a diamond
+        input_dir = root_dir / "Parameterized"
+        seam_dir = root_dir / "Parameterized"
+        output_dir = root_dir / "NormalizedTexture"
+
         process_file = partial(
-            parameterize_mesh,
+            normalize_uv_projection,
+            seam_path=seam_dir
+        )
+    elif args.operation == "bake_textures":
+        # Now recolor the texture maps with the new UV parameterization
+        if args.use_smart_uv:
+            input_dir = root_dir / "BlenderStemRemoved"
+            output_dir = root_dir / "BlenderNoStemRebaked"
+        else:
+            input_dir = root_dir / "NormalizedTexture" 
+            output_dir = root_dir / "BlenderRebaked"
+
+        if not os.path.exists(output_dir):
+            os.makedirs(output_dir)
+
+        source_dir = root_dir / "BlenderStemRemoved"
+        process_file = partial(
+            bake_textures,
+            source_dir=source_dir,
+            use_smart_uv=args.use_smart_uv,
+            blender=args.blender,
+            cage_extrusion=args.cage_extrusion,
+            max_ray_distance=args.max_ray_distance,
+        )
+    elif args.operation == "pad_texture_map":
+        # Expand the texture maps by padding them to avoid artifacts at the edges
+        input_dir = root_dir / "NormalizedTexture"
+        output_dir = root_dir / "PaddedTexture"
+
+        process_file = partial(
+            expand_texture_map,
+        )
+    elif args.operation == "cutout_calyx":
+        # For downsampling to lowres, and for alignment, need meshes with the calyx removed
+        input_dir = root_dir / "BlenderRebaked"
+        output_dir = root_dir / "Calyx" 
+        seam_path = root_dir / "NormalizedTexture"
+        process_file = partial(
+            cutout_calyx_and_save,
+            seam_path=seam_path
+        )
+    elif args.operation == "remove_calyx":
+        # For downsampling to lowres, and for alignment, need meshes with the calyx removed
+        input_dir = root_dir / "BlenderRebaked"
+        output_dir = root_dir / "CalyxRemoved"
+        seam_path = root_dir / "NormalizedTexture"
+        process_file = partial(
+            remove_calyx_and_save,
+            seam_path=seam_path
         )
     elif args.operation == "downsample":
         # Do all three downsample operations: lowres, hires, and fullres
-        input_dir = root_dir / "NormalizedTexture"
+        input_dir = root_dir / "PaddedTexture"
         output_dir = root_dir / "Final"
         process_file = partial(
             downsample_mesh,
@@ -206,35 +258,6 @@ def main():
             downsample_mesh,
             mlx_script_paths=[MLX_SCRIPTS["downsample_fullres"]],
         )
-    elif args.operation == "normalize":
-        input_dir = root_dir / "BlenderRebaked"
-        seam_dir = root_dir / "Parameterized"
-        output_dir = root_dir / "NormalizedTexture"
-
-        process_file = partial(
-            normalize_uv_projection,
-            seam_path=seam_dir
-        )
-    elif args.operation == "pad_texture_map":
-        input_dir = root_dir / "NormalizedTexture"
-        output_dir = root_dir / "PaddedTexture"
-
-        process_file = partial(
-            expand_texture_map,
-        )
-    elif args.operation == "remove_calyx":
-        # The meshes with the calyx need to have it removed
-        input_dir = root_dir / "NormalizedTexture"
-        output_dir = root_dir / "CalyxRemoved"
-        seam_topology_path = input_dir
-        process_file = partial(
-            cutout_calyx_and_save,
-            seam_path=seam_topology_path
-        )
-        process_file = partial(
-            remove_calyx_and_save,
-            seam_path=seam_topology_path
-        )
     elif args.operation == "align_meshes":
         input_dir = root_dir / "CalyxRemoved"
         output_dir = root_dir / "AlignedMeshes"
@@ -264,35 +287,6 @@ def main():
             check_topology,
         )
         replace_existing = True
-    elif args.operation == "bake_textures":
-        if args.use_smart_uv:
-            input_dir = root_dir / "BlenderStemRemoved"
-            output_dir = root_dir / "BlenderNoStemRebaked"
-        else:
-            input_dir = root_dir / "NormalizedTexture" 
-            output_dir = root_dir / "BlenderRebaked"
-
-        if not os.path.exists(output_dir):
-            os.makedirs(output_dir)
-
-        source_dir = root_dir / "OriginalRevoScans"
-        process_file = partial(
-            bake_textures,
-            source_dir=source_dir,
-            use_smart_uv=args.use_smart_uv,
-            blender=args.blender,
-            cage_extrusion=args.cage_extrusion,
-            max_ray_distance=args.max_ray_distance,
-        )
-    elif args.operation == "normalize_uv_projection":
-        input_dir = root_dir / "BlenderRebaked"
-        seam_dir = root_dir / "Parameterized"
-        output_dir = root_dir / "NormalizedTexture"
-
-        process_file = partial(
-            normalize_uv_projection,
-            seam_path=seam_dir,
-        )
     else:
         raise ValueError(f"No valid command {args.operation}")
 

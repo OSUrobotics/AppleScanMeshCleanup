@@ -24,8 +24,8 @@ from pathlib import Path
 
 
 SCENE_PATH = Path(__file__).resolve().parent / "BlenderScripts" / "bake_textures_apples.blend"
-DEFAULT_CAGE_EXTRUSION = 0.55
-DEFAULT_MAX_RAY_DISTANCE = 0.95
+DEFAULT_CAGE_EXTRUSION = 0.2
+DEFAULT_MAX_RAY_DISTANCE = 0.55
 
 
 def _projection_distance(value):
@@ -53,7 +53,8 @@ def bake_textures(input_path, output_path, source_dir, use_smart_uv=False, blend
                   cage_extrusion=DEFAULT_CAGE_EXTRUSION, max_ray_distance=DEFAULT_MAX_RAY_DISTANCE):
     """Bake source's texture onto target, writing a textured OBJ at destination.
         Input path and output path are both full paths
-        Source path is the directory containing the mesh with the texture you want to bake onto input"""
+        Source path is the directory containing the mesh with the texture you want to bake onto input
+        This function kicks off a command line executable that calls the function below in Blender."""
     from filename_fixing import _split_filename_into_apple_type_and_number
 
     cage_extrusion = _projection_distance(cage_extrusion)
@@ -106,6 +107,7 @@ def _bake_in_blender(target, source, destination, use_smart_uv,
                      cage_extrusion=DEFAULT_CAGE_EXTRUSION, max_ray_distance=DEFAULT_MAX_RAY_DISTANCE):
     import bpy
 
+    print(f"Baking textures for target: {target}, source: {source}, destination: {destination}")
     cage_extrusion = _projection_distance(cage_extrusion)
     max_ray_distance = _projection_distance(max_ray_distance)
     scene = bpy.context.scene

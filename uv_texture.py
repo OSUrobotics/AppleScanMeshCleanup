@@ -105,8 +105,15 @@ def write_texture_uvs(seam_vs: list[list[list[int]]], uvs: np.ndarray, texture_p
 
     image_data = np.full((image_size, image_size, 3), 255, dtype=np.uint8)
     # Color all the pixels that belong to vertices grey
-    pixels = np.clip(uvs * image_size, 0, image_size - 1).astype(np.uint)
-    image_data[image_size - 1 - pixels[:, 1], pixels[:, 0]] = (128, 128, 128)
+    pad = 2
+    pixels = uvs * image_size
+    pixels_dup = pixels.copy()
+    for xp in range(-pad, pad+1):
+        pixels_dup[:, 0] = np.uint(np.clip(pixels[:, 0] + xp, 0, image_size - 1))
+        for yp in range(-pad, pad+1):
+            pixels_dup[:, 1] = np.uint(np.clip(pixels[:, 1] + yp, 0, image_size - 1))
+            pixels_dup = np.clip(pixels_dup, 0, image_size - 1).astype(np.uint)
+            image_data[image_size - 1 - pixels_dup[:, 1], pixels_dup[:, 0]] = (128, 128, 128)
 
     def color_pixels(uv_locs: np.ndarray, color: tuple[int, int, int], pad=0) -> None:
         pixels = np.clip(uv_locs * image_size, pad, image_size - pad - 1).astype(np.int32)
@@ -134,9 +141,9 @@ def write_texture_uvs(seam_vs: list[list[list[int]]], uvs: np.ndarray, texture_p
 
     if len(seam_vs) < 3:
         raise ValueError("Expected top, bottom, and side seam vertex lists.")
-    color_seam(seam_vs[0], uvs, (0, 255, 0), pad=1)
-    color_seam(seam_vs[1], uvs, (0, 0, 255), pad=1)
-    color_seam(seam_vs[2], uvs, (255, 0, 0), pad=1)
+    color_seam(seam_vs[0], uvs, (0, 255, 0), pad=3)
+    color_seam(seam_vs[1], uvs, (0, 0, 255), pad=3)
+    color_seam(seam_vs[2], uvs, (255, 0, 0), pad=3)
 
     # Corners
     print(f"Corner vs: {seam_vs[2][0]}, {seam_vs[2][-1]}")
@@ -149,8 +156,8 @@ def write_texture_uvs(seam_vs: list[list[list[int]]], uvs: np.ndarray, texture_p
     """
     corner_v1 = seam_vs[2][0]
     corner_v2 = seam_vs[2][-1]
-    color_pixels(uvs[corner_v1, :], (255, 255, 0), pad=2)
-    color_pixels(uvs[corner_v2, :], (0, 255, 255), pad=2)
+    color_pixels(uvs[corner_v1, :], (255, 255, 0), pad=5)
+    color_pixels(uvs[corner_v2, :], (0, 255, 255), pad=5)
 
     scanlines = np.empty((image_size, image_size * 3 + 1), dtype=np.uint8)
     scanlines[:, 0] = 0
