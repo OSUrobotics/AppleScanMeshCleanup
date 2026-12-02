@@ -43,8 +43,7 @@ class SeamInfo:
 
     def renumber_vertices(self, vertex_map: dict) -> None:
         """Renumber the vertex ids based on a provided mapping from old to new ids."""
-        self.vertex_ids = [vertex_map.get(vid, vid) for vid in self.vertex_ids]
-        #self.vertex_ids = [vertex_map.get(vid, vid) for vid in self.vertex_ids]
+        self.vertex_ids = [vertex_map[vid] for vid in self.vertex_ids]
 
     def to_dict(self) -> dict:
         return {
@@ -73,7 +72,7 @@ class SeamTopology:
     """
     def __init__(self, ymin: float, ymax: float, top_point: tuple, bottom_point: tuple, seams: dict | None = None,
                  top_shoulder_radius: float | None = None, bottom_shoulder_radius: float | None = None,
-                 boundary_paths: list[dict] | None = None, top_vertex: int = -1, bottom_vertex: int = -1,
+                 top_vertex: int = -1, bottom_vertex: int = -1,
                  face_lists: dict | None = None):
         self.ymin = ymin
         self.ymax = ymax
@@ -82,7 +81,6 @@ class SeamTopology:
         self.seams = {} if seams is None else seams
         self.top_shoulder_radius = top_shoulder_radius
         self.bottom_shoulder_radius = bottom_shoulder_radius
-        self.boundary_paths = [] if boundary_paths is None else boundary_paths
         self.top_vertex = top_vertex
         self.bottom_vertex = bottom_vertex
         self.face_lists = {} if face_lists is None else face_lists
@@ -96,7 +94,6 @@ class SeamTopology:
             "top_shoulder_radius": self.top_shoulder_radius,
             "bottom_shoulder_radius": self.bottom_shoulder_radius,
             "seams": {name: seam.to_dict() for name, seam in self.seams.items()},
-            "boundary_paths": self.boundary_paths,
             "top_vertex": self.top_vertex,
             "bottom_vertex": self.bottom_vertex,
             "face_lists": {name: list(faces) for name, faces in self.face_lists.items()},
@@ -114,26 +111,10 @@ class SeamTopology:
             seams=seams,
             top_shoulder_radius=data.get("top_shoulder_radius"),
             bottom_shoulder_radius=data.get("bottom_shoulder_radius"),
-            boundary_paths=data.get("boundary_paths"),
             top_vertex=data.get("top_vertex", -1),
             bottom_vertex=data.get("bottom_vertex", -1),
             face_lists=face_lists,
         )
-
-    def set_boundary_paths(self, records) -> None:
-        """Store top and bottom cap paths followed by the four body-chart paths."""
-        paths = []
-        for vertex_ids, coordinates in records:
-            ids = [int(vertex_id) for vertex_id in vertex_ids]
-            uvs = [[float(value) for value in uv] for uv in coordinates]
-            if not ids or len(ids) != len(uvs) or min(ids) < 0:
-                raise ValueError("Seam boundary paths require matching, non-negative vertex IDs and UVs.")
-            if any(len(uv) != 2 or not all(math.isfinite(value) for value in uv) for uv in uvs):
-                raise ValueError("Seam boundary paths require finite 2D UV coordinates.")
-            paths.append({"vertex_ids": ids, "uv_coords": uvs})
-        if len(paths) != 6:
-            raise ValueError("Expected six ordered seam boundary paths.")
-        self.boundary_paths = paths
 
     def add_seam(self, name: str, seam_info: SeamInfo) -> None:
         """Add a seam with the given name and SeamInfo object."""
@@ -143,19 +124,15 @@ class SeamTopology:
         """Renumber the vertex ids for all seams based on a provided mapping from old to new ids."""
         for seam in self.seams.values():
             seam.renumber_vertices(vertex_map)
-        for path in self.boundary_paths:
-            path["vertex_ids"] = [vertex_map.get(vid, vid) for vid in path["vertex_ids"]]
         if self.top_vertex != -1:
-            self.top_vertex = vertex_map.get(self.top_vertex, self.top_vertex)
+            self.top_vertex = vertex_map[self.top_vertex]
         if self.bottom_vertex != -1:
-            self.bottom_vertex = vertex_map.get(self.bottom_vertex, self.bottom_vertex)
-        for name, faces in self.face_lists.items():
-            self.face_lists[name] = {vertex_map.get(vid, vid) for vid in faces}
+            self.bottom_vertex = vertex_map[self.bottom_vertex]
 
     def renumber_faces(self, face_map: dict) -> None:
         """Renumber the face ids for all face lists based on a provided mapping from old to new ids."""
         for name, faces in self.face_lists.items():
-            self.face_lists[name] = {face_map.get(fid, fid) for fid in faces}
+            self.face_lists[name] = {face_map[fid] for fid in faces}
 
     def transform(self, translation, rotation) -> None:
         """Apply rotation then translation to 3D points; mesh Y bounds must be recomputed by the caller."""

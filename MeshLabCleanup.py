@@ -170,7 +170,7 @@ def _process_mesh(input_path: Path, output_path: Path, mlx_script_path: Path) ->
     ms = pml.MeshSet()
     ms.load_new_mesh(str(input_path))
 
-    print(f"Trying mesh {input_path}")
+    print(f"Processing mesh {input_path}")
     ms.load_filter_script(str(mlx_script_path))
     ms.apply_filter_script()
 
@@ -276,33 +276,32 @@ def _reorient_mesh(output_path: Path, seam_path: Path) -> tuple[Path, SeamTopolo
 
 
 def downsample_mesh(
-    input_path: Path, output_path: Path, mlx_script_paths: list[Path]
+    input_path: Path, output_path: Path, seam_path: Path, mlx_script_paths: list[Path]
 ) -> Path:
     from PIL import Image
     print("Original textured mesh topology")
     print_mesh_topology(input_path)
 
-    seam_path = input_path.with_name(input_path.stem + "_seam_topology.json")
+    seam_path = seam_path.with_name(input_path.stem + "_seam_topology.json")
     input_texture_path = input_path.with_name(input_path.stem + ".jpg")
-    output_texture_path = output_path.with_name(output_path.stem + ".jpg")
 
     for mlx_script_path in mlx_script_paths:
         tag = mlx_script_path.name.split("_")[-1]
         tag = tag.split(".")[0]
         apple_name = _apple_name_base(output_path.name) + "_" + tag + ".obj"
         output_path = output_path.with_name(apple_name)
+        output_texture_path = output_path.with_name(output_path.stem + ".jpg")
 
         _process_mesh(input_path, output_path, mlx_script_path)
 
         _, seam_topology = _reorient_mesh(output_path=output_path, seam_path=seam_path)
-        vertex_loc, vertex_uv, vert_uv_ids, vertex_normals, face_triangles, face_uv_triangles, face_norm_ids, mtllibs = read_obj(output_path)
         if tag == "lowres":
             # Instead of just copying the file, downsample it by quarter
             with Image.open(input_texture_path) as img:
                 img = img.resize((img.width // 2, img.height // 2), Image.LANCZOS)
                 img = img.resize((img.width // 2, img.height // 2), Image.LANCZOS)
                 img.save(output_texture_path)
-        elif tag == "highres":
+        elif tag == "hires":
             # Instead of just copying the file, downsample it by half
             with Image.open(input_texture_path) as img:
                 img = img.resize((img.width // 2, img.height // 2), Image.LANCZOS)
@@ -310,17 +309,6 @@ def downsample_mesh(
         else:
             shutil.copyfile(input_texture_path, output_texture_path)
 
-        write_obj(
-            output_path,
-            vertex_loc,
-            vertex_uv,
-            vert_uv_ids,
-            vertex_normals,
-            face_triangles,
-            face_uv_triangles,
-            face_norm_ids,
-            mtllibs,
-        )
         print("Downsampled textured mesh topology")
         print_mesh_topology(output_path)
     return output_path

@@ -187,7 +187,8 @@ def main():
         if not os.path.exists(output_dir):
             os.makedirs(output_dir)
 
-        source_dir = root_dir / "BlenderStemRemoved"
+        # source_dir = root_dir / "BlenderStemRemoved"
+        source_dir = root_dir / "OriginalRevoScans"
         process_file = partial(
             bake_textures,
             source_dir=source_dir,
@@ -198,11 +199,13 @@ def main():
         )
     elif args.operation == "pad_texture_map":
         # Expand the texture maps by padding them to avoid artifacts at the edges
-        input_dir = root_dir / "NormalizedTexture"
+        input_dir = root_dir / "BlenderRebaked"
         output_dir = root_dir / "PaddedTexture"
+        seam_path = root_dir / "NormalizedTexture"
 
         process_file = partial(
             expand_texture_map,
+            seam_path=seam_path
         )
     elif args.operation == "cutout_calyx":
         # For downsampling to lowres, and for alignment, need meshes with the calyx removed
@@ -215,7 +218,7 @@ def main():
         )
     elif args.operation == "remove_calyx":
         # For downsampling to lowres, and for alignment, need meshes with the calyx removed
-        input_dir = root_dir / "BlenderRebaked"
+        input_dir = root_dir / "PaddedTexture"
         output_dir = root_dir / "CalyxRemoved"
         seam_path = root_dir / "NormalizedTexture"
         process_file = partial(
@@ -236,26 +239,32 @@ def main():
         )
     elif args.operation == "downsample_lowres":
         #
-        input_dir = root_dir / "PaddedTexture"
+        input_dir = root_dir / "CalyxRemoved"
         output_dir = root_dir / "LowRes"
+        seam_path = root_dir / "NormalizedTexture" / "foo.txt"
         process_file = partial(
             downsample_mesh,
+            seam_path=seam_path,
             mlx_script_paths=[MLX_SCRIPTS["downsample_lowres"]],
         )
     elif args.operation == "downsample_hires":
         #
         input_dir = root_dir / "PaddedTexture"
         output_dir = root_dir / "HighRes"
+        seam_path = root_dir / "NormalizedTexture" / "foo.txt"
         process_file = partial(
             downsample_mesh,
+            seam_path=seam_path,
             mlx_script_paths=[MLX_SCRIPTS["downsample_hires"]],
         )
     elif args.operation == "downsample_fullres":
         #
         input_dir = root_dir / "PaddedTexture"
         output_dir = root_dir / "FullRes"
+        seam_path = root_dir / "NormalizedTexture" / "foo.txt"
         process_file = partial(
             downsample_mesh,
+            seam_path=seam_path,
             mlx_script_paths=[MLX_SCRIPTS["downsample_fullres"]],
         )
     elif args.operation == "align_meshes":

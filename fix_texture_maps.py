@@ -431,7 +431,10 @@ def _expand_pixels(mesh_path, texture_path, seam_path, mesh_data=None):
     vertices, uvs, _, _, faces, face_uvs, _, _ = (
         read_obj(mesh_path) if mesh_data is None else mesh_data
     )
-    with seam_path.open(encoding="utf-8") as stream:
+    seam_path = seam_path / "foo.txt"
+    seam_file = seam_path.with_name(mesh_path.stem + "_seam_topology.json")
+
+    with seam_file.open(encoding="utf-8") as stream:
         topology = SeamTopology.from_dict(json.load(stream))
     seam_ids = {name: list(topology.seams[name].vertex_ids) for name in ("top", "bottom", "side")}
     vertex_faces, adjacency = _mesh_adjacency(vertices, faces)
@@ -538,12 +541,11 @@ def flood_fill_texture_map(input_path: Path, mesh_path: Path, seam_path: Path, o
     return output_path
 
 
-def expand_texture_map(input_path: Path, output_path: Path) -> Path:
+def expand_texture_map(input_path: Path, output_path: Path, seam_path: Path) -> Path:
     """Extend cap, body, and side charts across their seams without overwriting charts."""
     input_path, output_path = Path(input_path), Path(output_path)
     if output_path.suffix.lower() != ".obj":
         raise ValueError("The output mesh must be an OBJ file.")
-    seam_path = input_path.with_name(input_path.stem + "_seam_topology.json")
     mesh_data = read_obj(input_path)
     material_name = mesh_data[-1]
     material_path = input_path.parent / material_name
@@ -564,15 +566,14 @@ def expand_texture_map(input_path: Path, output_path: Path) -> Path:
     with input_path.open(encoding="utf-8") as source_obj, output_path.open("w", encoding="utf-8") as target:
         for line in source_obj:
             target.write(f"mtllib {shlex.quote(output_material.name)}\n" if line.split()[:1] == ["mtllib"] else line)
-    shutil.copyfile(seam_path, output_seam)
     return output_path
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root-dir", default=Path("/Users/cindygrimm/PycharmProjects/data/ScannedModels/ProsserEnvyApples"), type=Path)
-    parser.add_argument("--input-path", default=Path("NormalizedTexture/Envy_005_FullRes.obj"), type=Path)
-    parser.add_argument("--output-path", default=Path("FixedTexture/Envy_005_FullRes.obj"), type=Path)
+    parser.add_argument("--input-path", default=Path("NormalizedTexture/Envy_022_FullRes.obj"), type=Path)
+    parser.add_argument("--output-path", default=Path("FixedTexture/Envy_022_FullRes.obj"), type=Path)
     args = parser.parse_args()
     expand_texture_map(args.root_dir / args.input_path, args.root_dir / args.output_path)
 

@@ -28,10 +28,17 @@ def _remove_and_renumber(vertex_loc: np.ndarray,
                          face_triangles: np.ndarray, 
                          face_uv_triangles: np.ndarray,
                          face_norm_triangles: np.ndarray,
-                         topology: SeamTopology,
+                         topology: SeamTopology | None,
                          kill_faces: set[int],
                          kill_vs: set[int]
                          ):
+    """ We should not be removing vertices in any of the existing seams"""
+    if topology != None:
+        for seam_name, seam in topology.seams.items():
+            for vid in seam.vertex_ids:
+                if vid in kill_vs:
+                    print(f"Deleting vertex {vid} in seam {seam_name}")
+
     """ Remove the faces (and the adjacent vertices) from the mesh and renumber the remaining vertices and faces."""
     # Keep shared boundary vertices that are still referenced by retained faces.
     # Get all the vertices adjacent to the calyx faces that are not in the calyx ring
@@ -43,12 +50,17 @@ def _remove_and_renumber(vertex_loc: np.ndarray,
     map_vs = {}  # Keep track of new vertex ids for renumbering
     count = 0
     new_vertex_loc = []
+    new_vertex_uv_ids = []
     for v in sorted(keep_vs):
         map_vs[v] = count
         new_vertex_loc.append(vertex_loc[v, :])
+        new_vertex_uv_ids.append([])
+        for uv_id in vertex_uv_ids[v]:
+            new_vertex_uv_ids[-1].append(uv_id)
         count += 1
 
-    topology.renumber_seams(map_vs)
+    if topology != None:
+        topology.renumber_seams(map_vs)
 
     # The uvs need to be renumbered based on if they're in a kept face
     kept_uvs = set([uv for f in keep_fs for uv in face_uv_triangles[f]])
@@ -60,13 +72,9 @@ def _remove_and_renumber(vertex_loc: np.ndarray,
         new_vertex_uv.append(vertex_uv[vt])
         count_vt += 1
 
-    new_vertex_uv_ids = []
-    for v in vertex_uv_ids:
-        if v in map_vs:
-            new_vertex_uv_ids.append([])
-            uv_ids_orig = vertex_uv_ids[v]
-            for v_uv in uv_ids_orig:
-                new_vertex_uv_ids[-1].append(map_uvs_vs[v_uv])
+    for uv_ids in new_vertex_uv_ids:
+        for indx, v_uv in enumerate(uv_ids):
+            uv_ids[indx] = map_uvs_vs[v_uv]
 
     # Now the normals - there may be no normals at all
     kept_vnorms = set([vn for f in keep_fs for vn in face_norm_triangles[f]])
@@ -90,7 +98,8 @@ def _remove_and_renumber(vertex_loc: np.ndarray,
         new_face_normals.append(face_norm_triangles[f_idx])
         count_f += 1
 
-    topology.renumber_faces(map_fs)
+    if topology != None:
+        topology.renumber_faces(map_fs)
     return (new_vertex_loc, new_vertex_uv, new_vertex_norm, new_vertex_uv_ids, new_face_triangles,
             new_face_uv_triangles, new_face_normals)
 
@@ -152,7 +161,7 @@ def cutout_calyx_and_save(input_path: Path, output_path: Path, seam_path: Path):
     calyx_seam_vs = set(topology.seams["calyx"].vertex_ids)
     calyx_cutout_path = output_path.parent / (output_path.stem + "_seams.ply")
     _color_mesh_by_vertex_type(mesh, [(calyx_vs, col_green), (all_seam_vs, col_black), (calyx_seam_vs, col_purple)], output_path=calyx_cutout_path)
-    mesh_back = _remove_and_renumber(topology=topology,
+    mesh_back = _remove_and_renumber(topology=None,
                                      vertex_loc=vertex_loc,
                                      vertex_uv=vertex_uv,
                                      vertex_normals=vertex_normals,

@@ -80,37 +80,32 @@ def _largest_inscribed_circle(boundary):
 
 
 def _place_calyx_vertices_uv(topology: SeamTopology, 
+                             mesh,
                              edge_adj,
-                             new_vertex_loc, 
                              new_vertex_uv,
-                             new_face_triangles,
-                             new_face_uv_triangles):
-    # Rebuild the mesh from the new vertices and faces
-    new_face_triangles_np = np.array(new_face_triangles, dtype=np.int32)
-    new_vertex_loc_np = np.array(new_vertex_loc, dtype=np.float32)
-
+                             new_vertex_uv_id: list[int]):
     # BFS from the center vertex
-    calyx_ring_vs_as_set = set(topology.seams["calyx"].vertex_ids)
-    inside_vs = bfs_graph(adjacency=edge_adj, start=topology.bottom_vertex, no_cross_vs=calyx_ring_vs_as_set)
-    faces = topology.face_lists["bottom"]
-    calyx_fs = [face for face in faces if any(vid in inside_vs for vid in new_face_triangles[face])]
-    inside_vs = set(inside_vs) | calyx_ring_vs_as_set
-    x, map_vs, map_back_vs = place_in_circle(mesh=new_mesh, 
+    bottom_ring_set = set(topology.seams["bottom"].vertex_ids)
+    inside_vs = bfs_graph(adjacency=edge_adj, start=topology.bottom_vertex, no_cross_vs=bottom_ring_set)
+    inside_vs = sorted(inside_vs)
+    inside_and_bdry_vs = set(inside_vs) | bottom_ring_set
+    boundary_vs_rev = topology.seams["calyx"].vertex_ids
+    boundary_vs_rev = boundary_vs_rev.reverse()
+    x, map_vs, map_back_vs = place_in_circle(mesh=mesh, 
                                              edge_adjacency=edge_adj,
-                                             boundary_vs = topology.seams["calyx"].vertex_ids,
-                                             inside_vs=inside_vs,
+                                             boundary_vs = topology.seams["bottom"].vertex_ids,
+                                             inside_vs=inside_and_bdry_vs,
                                              center=topology.bottom_vertex,
-                                             radius=0.5*_CAP_RADIUS)
+                                             radius=_CAP_RADIUS - 0.01)
     x[:, :] = x + _CAP_CENTERS[1]
 
     v_set = set()
     # For the calyx ring vertices, just find the corresponding vertex texture id and put it there
-    for face in calyx_fs:
-        # Get the face vertex vt ids
-        for vt_id, vid in zip(new_face_uv_triangles[face], new_face_triangles[face]):
-            print(f"Placing vertex {vt_id} {vid} at {x[map_vs[vid]]}")
-            new_vertex_uv[vt_id] = x[map_vs[vid]]  
-            v_set.add(vt_id)
+    for vid in inside_vs:
+        if vid in bottom_ring_set:
+            continue
+        uv_id = new_vertex_uv_id[vid][0]
+        new_vertex_uv[uv_id] = x[map_vs[vid]]
 
 
 def _ordered_calyx_boundary(ring, faces, calyx_fids):
@@ -169,19 +164,24 @@ def _delaunay_patch(points_xz, boundary_vs: list[int], boundary_uv_vs: list[int]
 def _smooth_boundary(edge_adj, vertex_locs, boundary_vs: list[int], iterations: int = 1):
     """Smooth the boundary vertices by averaging with their neighbors."""
     expand_vs = set(boundary_vs)
-    for v in boundary_vs:
-        for n in edge_adj[v]:
-            expand_vs.add(n)
+    for _ in range(0, 3):
+        current_vs = expand_vs.copy()
+        for v in current_vs:
+            for n, _ in edge_adj[v]:
+                expand_vs.add(n)
+
+    print(f"{vertex_locs[boundary_vs[0]]}")
     for _ in range(iterations):
         new_locs = vertex_locs.copy()
         for v in expand_vs:
-            neighbors = edge_adj[v]
+            neighbors = [n for n, _ in edge_adj[v]]
             avg_loc = np.mean([vertex_locs[n] for n in neighbors], axis=0)
             new_locs[v] = avg_loc
         vertex_locs = new_locs
+    print(f"{vertex_locs[boundary_vs[0]]}")
     return vertex_locs
 
-def _grid_patch(topology: SeamTopology, vertex_locs, vertex_uvs, face_vertex_ids, face_vertex_uv_ids, calyx_boundary, calyx_uv_boundary, center_loc):
+def _grid_patch(topology: SeamTopology, vertex_locs, vertex_uvs, vertex_uv_ids, face_vertex_ids, face_vertex_uv_ids, calyx_boundary, calyx_uv_boundary, center_loc):
     """Build the geometry patch with its new UV vertices inside the existing UV ring."""
     boundary_locs_xz = []
     boundary_locs_y = []
@@ -211,7 +211,7 @@ def _grid_patch(topology: SeamTopology, vertex_locs, vertex_uvs, face_vertex_ids
     n_grid = math.ceil(2 * circle_radius / spacing)
 
     avg_y = np.array(boundary_locs_y).mean()
-    center_y = avg_y + 2.0
+    center_y = avg_y + 4.0
     def is_inside_circle(point_xz):
         # Find the closest point on the boundary and see if the distance to that point from
         # the center is less than that distance
@@ -240,7 +240,8 @@ def _grid_patch(topology: SeamTopology, vertex_locs, vertex_uvs, face_vertex_ids
                     topology.bottom_vertex = len(vertex_locs)
                 new_grid_vertex_ids.append(len(vertex_locs))
                 vertex_locs.append([point[0], y, point[1]])
-                vertex_uvs.append([0, 0])
+                vertex_uv_ids.append([len(vertex_uvs)])
+                vertex_uvs.append(_CAP_CENTERS[1])
                 boundary_locs_xz.append([point[0], point[1]])
                 boundary_locs_y.append(y)
     points_xz = np.asarray(boundary_locs_xz)
@@ -255,22 +256,33 @@ def _grid_patch(topology: SeamTopology, vertex_locs, vertex_uvs, face_vertex_ids
     # Create triangles based on the delaunay triangulation of the points in the xz-plane.
     triangles_vid, traingles_uvid = _delaunay_patch(points_xz, calyx_boundary, calyx_uv_boundary, v_offset=indx_start_new_loc, v_uv_offset=indx_start_new_uv)
 
-    new_mesh = mn.meshFromFacesVerts(
-        np.array(triangles_vid), np.array(vertex_locs), duplicateNonManifoldVertices=False
-    )
-    # Create the new adjacency structure for the rebuilt mesh
-    edge_adj = create_adjacency_structure(mesh=new_mesh, no_cross_vs=set(topology.seams["bottom"].vertex_ids))
-    _smooth_boundary(edge_adj=edge_adj, vertex_locs=vertex_locs, boundary_vs=calyx_boundary, iterations=2)
     for tri in triangles_vid:
         face_vertex_ids.append(tri)
     for tri in traingles_uvid:
         face_vertex_uv_ids.append(tri)
+
+    new_mesh = mn.meshFromFacesVerts(
+        np.array(face_vertex_ids), np.array(vertex_locs), duplicateNonManifoldVertices=False
+    )
+    # Create the new adjacency structure for the rebuilt mesh
+    edge_adj = create_adjacency_structure(mesh=new_mesh, no_cross_vs=set())
+    vertex_locs = _smooth_boundary(edge_adj=edge_adj, vertex_locs=vertex_locs, boundary_vs=calyx_boundary, iterations=6)
+
+    vertex_uvs_np = np.array(vertex_uvs)
+    calyx_uv_boundary_uv = vertex_uvs_np[calyx_uv_boundary, :]
+    # Distance to circle of current boundary
+    dist_circle = np.linalg.norm(calyx_uv_boundary_uv - _CAP_CENTERS[1], axis=1)
+    min_radius = np.min(dist_circle)
+    for uv_bdry_id in calyx_uv_boundary:
+        direction = vertex_uvs_np[uv_bdry_id] - _CAP_CENTERS[1]
+        direction /= np.linalg.norm(direction)
+        vertex_uvs[uv_bdry_id] = _CAP_CENTERS[1] + min_radius * direction
+    
     _place_calyx_vertices_uv(topology=topology,
+                             mesh=new_mesh,
                              edge_adj=edge_adj,
-                             new_vertex_loc=vertex_locs, 
                              new_vertex_uv=vertex_uvs, 
-                             new_face_triangles=face_vertex_ids, 
-                             new_face_uv_triangles=face_vertex_uv_ids)
+                             new_vertex_uv_id=vertex_uv_ids)
 
     return
 
@@ -297,6 +309,11 @@ def remove_calyx_and_save(input_path, output_path, seam_path):
     topology.seams["calyx"].vertex_ids = _ordered_calyx_boundary(ring, face_triangles, calyx_faces)
     seam_vertex_ids = {name: list(seam.vertex_ids) for name, seam in topology.seams.items()}
 
+    ring = topology.seams["calyx"].vertex_ids
+    ring_uv = [vert_uv_ids[vid][0] for vid in ring]
+
+    topology.bottom_vertex = -1
+    topology.face_lists["bottom"] = topology.face_lists["bottom"] - set(calyx_faces)
     mesh_back = _remove_and_renumber(topology=topology,
                                      vertex_loc=vertex_loc,
                                      vertex_uv=vertex_uv,
@@ -312,11 +329,11 @@ def remove_calyx_and_save(input_path, output_path, seam_path):
 
     ring = topology.seams["calyx"].vertex_ids
     ring_uv = [new_vertex_uv_ids[vid][0] for vid in ring]
-    for uv_id in ring_uv:
-        print(new_vertex_uv[uv_id])
+        
     _grid_patch(topology=topology,
                 vertex_locs=new_vertex_loc,
                 vertex_uvs=new_vertex_uv,
+                vertex_uv_ids=new_vertex_uv_ids,
                 face_vertex_ids=new_face_triangles,
                 face_vertex_uv_ids=new_face_uv_triangles,
                 calyx_boundary=ring,
@@ -347,6 +364,10 @@ def remove_calyx_and_save(input_path, output_path, seam_path):
         output_path, new_vertex_loc, new_vertex_uv, new_vertex_norm, new_face_triangles,
         new_face_uv_triangles, new_face_triangles, output_path.stem, output_material.name
     )
+    output_seams = output_path.with_name(output_path.stem + "_seam_topology.json")  
+    with output_seams.open("w", encoding="utf-8") as stream:
+        json.dump(topology.to_dict(), stream)
+
     colors = [(0, 0, 255, 255), (0, 255, 0, 255), (255, 0, 0, 255),
               (255, 0, 255, 255), (0, 0, 0, 255)]
     seam_colors = [

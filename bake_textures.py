@@ -167,8 +167,8 @@ def _bake_in_blender(target, source, destination, use_smart_uv,
         bpy.ops.uv.smart_project()
         bpy.ops.object.mode_set(mode="OBJECT")
 
-    width = max(image.size[0] for image in source_images)
-    height = max(image.size[1] for image in source_images)
+    width = 4096
+    height = 4096
     image = bpy.data.images.new("BakedTexture", width=width, height=height, alpha=True)
     material = bpy.data.materials.new(name="BakedMaterial")
     material.use_nodes = True

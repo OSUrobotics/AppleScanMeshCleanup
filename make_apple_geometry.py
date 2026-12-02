@@ -495,7 +495,6 @@ def _create_topology(
         ymin=bottom_point[1], ymax=top_point[1], top_point=top_point, bottom_point=bottom_point,
         top_shoulder_radius=top_radius, bottom_shoulder_radius=bottom_radius,
     )
-    topology.set_boundary_paths(records)
     uv_copies = {}
     for ids, uvs in records:
         for vertex, uv in zip(ids, uvs):
