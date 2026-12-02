@@ -33,8 +33,8 @@ from meshlib import mrmeshpy as mm
 import numpy as np
 from seam_topology import SeamTopology
 from uv_texture import _geodesic
-from obj_geometry import create_adjacency_structure, read_mesh_no_textures
-from projection_routines import place_in_circle, place_in_square
+from obj_geometry import create_adjacency_structure, read_mesh_no_textures, read_obj
+from projection_routines import place_in_circle, place_in_square, label_vs_and_fs
 
 
 def _define_quadrant(mesh: mm.Mesh, edge_adjacency, seam_vertices: list[int], center_vertex: int):
@@ -64,7 +64,7 @@ def _define_quadrant(mesh: mm.Mesh, edge_adjacency, seam_vertices: list[int], ce
 def _define_second_side_seam(mesh: mm.Mesh, seam_vertices: list[int], start_vertex: int, end_vertex: int):
     """ Using the graph adjacency do a breadth first search starting from the start vertex to define the second side seam patch. 
     The search should continue until it reaches the end vertex or a seam vertex, but should not cross a seam vertex. Return the list of vertices that belong to the second side seam patch. """
-    edge_adjacency = create_adjacency_structure(mesh)
+    edge_adjacency = create_adjacency_structure(mesh, no_cross_vs=set())
     seam_vertices = set(seam_vertices)
     if start_vertex in seam_vertices:
         seam_vertices.remove(start_vertex)
@@ -75,74 +75,70 @@ def _define_second_side_seam(mesh: mm.Mesh, seam_vertices: list[int], start_vert
     return edge_adjacency, get_seam[0]
 
 
-def _project_patches(mesh: mm.Mesh, seam_topology: SeamTopology):
+def _project_patches(mesh: mm.Mesh, seam_topology: SeamTopology, face_vertex_ids: list[list[int]]):
     """ Define the new seam, then project each of the four patches onto the plane. """
     # Define the new seam by connecting the top and bottom seams at the mid point
     top_seam_vs = seam_topology.seams["top"].vertex_ids
     bottom_seam_vs = seam_topology.seams["bottom"].vertex_ids
     side_seam_vs = seam_topology.seams["side"].vertex_ids
-    split_top_seam = len(top_seam_vs) // 2
-    mid_top_seam = top_seam_vs[split_top_seam]
-    split_bottom_seam = len(bottom_seam_vs) // 2
-    mid_bottom_seam = bottom_seam_vs[split_bottom_seam]
-    # All of the seam vertices in a set
-    all_seam_vs = set(top_seam_vs[0:split_top_seam-1]) | set(top_seam_vs[split_top_seam+1:]) | \
-                  set(bottom_seam_vs[0:split_bottom_seam-1]) | set(bottom_seam_vs[split_bottom_seam+1:]) | set(side_seam_vs)
 
-    edge_adjacency, second_side_seam_vs = _define_second_side_seam(mesh=mesh, seam_vertices=all_seam_vs, start_vertex=mid_top_seam, end_vertex=mid_bottom_seam)
+    # Define the new seam by connecting the top and bottom seams at the mid point
+    top_seam_vs = seam_topology.seams["top"].vertex_ids
+    bottom_seam_vs = seam_topology.seams["bottom"].vertex_ids
 
+    # Label vertices and faces into calyx, top, and middle regions based on the original UVs and faces
+    # Note that vertices will show up in multiple regions if they are shared across faces
+    labels = label_vs_and_fs(mesh=mesh, seam_topology=seam_topology)
 
-    # Top cap
-    top_cap = _define_quadrant(mesh, edge_adjacency, top_seam_vs, seam_topology.top_vertex)
-    bottom_cap = _define_quadrant(mesh, edge_adjacency, bottom_seam_vs, seam_topology.bottom_vertex)
-    all_patch_vs = set(top_cap) | set(bottom_cap)
-    all_not_free_vs = all_seam_vs | all_patch_vs
-
-    # One side patch should be in the positive z direction
-    # Take all vertices that are not in all_seam_vs or the top/bottom caps and find the ones with the
-    #. minimum/maximum z coordinate to determine which side patch is in the positive z direction
-    verts = mn.getNumpyVerts(mesh)
-    z_mid = np.mean(verts[:, 2])
-    zs_verts = np.zeros((verts.shape[0],)) + z_mid
-    zs_verts = verts[:, 2]
-    zs_verts[list(all_not_free_vs)] = z_mid
-
-    min_z_vertex = np.argmin(zs_verts)
-    max_z_vertex = np.argmax(zs_verts)
-
-    side_patch = _define_quadrant(mesh, edge_adjacency, side_seam_vs, min_z_vertex)
-    second_side_patch = _define_quadrant(mesh, edge_adjacency, second_side_seam_vs, max_z_vertex)
+    # Label vertices and faces into calyx, top, and middle regions based on the original UVs and faces
+    # Note that vertices will show up in multiple regions if they are shared across faces
+    bottom_vs, bottom_fs, top_vs, top_fs, middle_vs, middle_fs, bottom_vid, edge_adjacency = labels
 
     # Now project the top and bottom caps to circles and the side patches to squares
-    top_circle = place_in_circle(mesh=mesh, edge_adjacency=edge_adjacency, boundary_vs=top_seam_vs, inside_vs=top_cap, center=seam_topology.top_vertex)
-    bottom_circle = place_in_circle(mesh=mesh, edge_adjacency=edge_adjacency, boundary_vs=bottom_seam_vs, inside_vs=bottom_cap, center=seam_topology.bottom_vertex)
-    first_square = [side_seam_vs, bottom_seam_vs[0:split_bottom_seam], list(reversed(second_side_seam_vs)), list(reversed(top_seam_vs[split_top_seam:]))]
-    square1 = place_in_square(mesh=mesh, edge_adjacency=edge_adjacency, boundary_vs=first_square, inside_vs=side_patch)
-    second_square = [second_side_seam_vs, list(reversed(bottom_seam_vs[split_bottom_seam:])), list(reversed(side_seam_vs)), top_seam_vs[0:split_top_seam]]
-    square2 = place_in_square(mesh=mesh, edge_adjacency=edge_adjacency, boundary_vs=second_square, inside_vs=second_side_patch, center=max_z_vertex)
+    top_circle = place_in_circle(mesh=mesh, 
+                                 edge_adjacency=edge_adjacency, 
+                                 boundary_vs=top_seam_vs, 
+                                 inside_vs=top_vs, 
+                                 center=seam_topology.top_vertex,
+                                 radius=1.0)
+    bottom_circle = place_in_circle(mesh=mesh, 
+                                    edge_adjacency=edge_adjacency, 
+                                    boundary_vs=bottom_seam_vs, 
+                                    inside_vs=bottom_vs, 
+                                    center=seam_topology.bottom_vertex,
+                                    radius=1.0)
+    corners = np.array([(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)])
+    side_patch = place_in_square(mesh=mesh,
+                                 seam_topology=seam_topology,
+                                 face_vertex_indices=face_vertex_ids,
+                                 edge_adjacency=edge_adjacency,
+                                 inside_vs=middle_vs,
+                                 corners=corners)
 
-    return top_circle, bottom_circle, square1, square2
+    proj_top_locs, _, map_back_top = top_circle
+    proj_bottom_locs, _, map_back_bottom = bottom_circle
+    proj_square_locs, _, map_back_square, _, _ = side_patch
+    return (proj_top_locs, map_back_top), (proj_bottom_locs, map_back_bottom), (proj_square_locs, map_back_square)
 
 
 def _place_vertices(mesh: mm.Mesh, 
-                    mesh_patches: list[list[int]],
+                    mesh_patches: tuple[np.array, dict],
                     canonical_mesh: mm.Mesh, 
-                    canonical_patches: list[list[int]]):
+                    canonical_patches: tuple[np.array, dict]):
     # For each patch, figure out which vertex the canonical mesh vertx is closest to in the
     #. plane and set it to that vertex. The mesh is dense enough that there's no point in doing
     # barycentric projection would be overkill.
-    for mesh_patch, canonical_patch in zip(mesh_patches, canonical_patches):
-        locs_mesh, map_vs_mesh = mesh_patch[0], mesh_patch[1]
-        locs_canonical_mesh, map_vs_canonical = canonical_patch[0], canonical_patch[1]
-        for indx, loc in enumerate(locs_canonical_mesh):
-            # Figure out which of the locs_mesh the loc is closest to
-            x_dist = locs_mesh[0] - loc[0]
-            y_dist = locs_mesh[1] - loc[1]
-            dist = x_dist**2 + y_dist**2
-            which_v = np.argmin(dist)
-            which_vid_on_mesh = map_vs_mesh[which_v]
-            which_vid_on_canonical = map_vs_canonical[indx]
-            canonical_mesh.points[which_vid_on_canonical] = mesh.points[which_vid_on_mesh]  
+    locs_mesh, map_vs_mesh = mesh_patches[0], mesh_patches[1]
+    locs_canonical_mesh, map_vs_canonical = canonical_patches[0], canonical_patches[1]
+    for indx, loc in enumerate(locs_canonical_mesh):
+        # Figure out which of the locs_mesh the loc is closest to
+        x_dist = locs_mesh[0] - loc[0]
+        y_dist = locs_mesh[1] - loc[1]
+        dist = x_dist**2 + y_dist**2
+        which_v = np.argmin(dist)
+        which_vid_on_mesh = map_vs_mesh[which_v]
+        which_vid_on_canonical = map_vs_canonical[indx]
+        canonical_mesh.points[which_vid_on_canonical] = mesh.points[which_vid_on_mesh]  
 
 
 def align_meshes(input_path: Path, canonical_path: Path, output_path: Path):
@@ -152,16 +148,27 @@ def align_meshes(input_path: Path, canonical_path: Path, output_path: Path):
     # Read the seam topologies for both meshes
     seam_path = input_path.with_name(input_path.stem + "_seam_topology.json")
     with seam_path.open(encoding="utf-8") as stream:
-        input_topology = SeamTopology.from_dict(json.load(stream))
+        mesh_topology = SeamTopology.from_dict(json.load(stream))
     canonical_seam_path = canonical_path.with_name(canonical_path.stem + "_seam_topology.json")
     with canonical_seam_path.open(encoding="utf-8") as stream:
         canonical_topology = SeamTopology.from_dict(json.load(stream))
 
-    mesh_projected = _project_patches(mesh, input_topology)
-    canonical_mesh_projected = _project_patches(canonical_mesh, canonical_topology)
+    mesh_parts = read_obj(input_path)
+    vertex_loc, vertex_uv, vert_uv_ids, vertex_normals, face_triangles, face_uv_triangles, face_norm_triangles, mtllibs = mesh_parts
+    mesh = mn.meshFromFacesVerts(
+        face_triangles.astype(np.int32), vertex_loc.astype(np.float32), duplicateNonManifoldVertices=False
+    )
+    mesh_projected = _project_patches(mesh=mesh, seam_topology=mesh_topology, face_vertex_ids=face_triangles)
 
-    for indx in range(4):
-        _place_vertices(mesh, mesh_projected[indx], canonical_mesh, canonical_mesh_projected[indx])
+    mesh_parts = read_obj(canonical_path)
+    vertex_loc, vertex_uv, vert_uv_ids, vertex_normals, face_triangles, face_uv_triangles, face_norm_triangles, mtllibs = mesh_parts
+    canonical_mesh = mn.meshFromFacesVerts(
+        face_triangles.astype(np.int32), vertex_loc.astype(np.float32), duplicateNonManifoldVertices=False
+    )
+    canonical_mesh_projected = _project_patches(mesh=canonical_mesh, seam_topology=canonical_topology, face_vertex_ids=face_triangles)
+
+    for patch_mesh, patch_canonical in zip(mesh_projected, canonical_mesh_projected):
+        _place_vertices(mesh, patch_mesh, canonical_mesh, patch_canonical)
 
     mm.save_mesh(output_path, canonical_mesh)
 

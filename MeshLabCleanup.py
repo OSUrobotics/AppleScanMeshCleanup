@@ -542,11 +542,13 @@ def process_meshes(
                         continue
                 else:
                     continue
-        try:
-            processed_path = process_file(input_path, output_path)
-            processed_files.append(str(processed_path))
-        except Exception as exc:
-            print(f"Failed to process {input_path.name} to {output_path.name}: {exc}")
+        #try:
+        #    processed_path = process_file(input_path, output_path)
+        #    processed_files.append(str(processed_path))
+        #except Exception as exc:
+        #    print(f"Failed to process {input_path.name} to {output_path.name}: {exc}")
+        processed_path = process_file(input_path, output_path)
+        processed_files.append(str(processed_path))
 
     return processed_files
 

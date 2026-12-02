@@ -241,7 +241,7 @@ def main():
         #
         input_dir = root_dir / "CalyxRemoved"
         output_dir = root_dir / "LowRes"
-        seam_path = root_dir / "NormalizedTexture" / "foo.txt"
+        seam_path = root_dir / "CalyxRemoved" / "foo.txt"
         process_file = partial(
             downsample_mesh,
             seam_path=seam_path,

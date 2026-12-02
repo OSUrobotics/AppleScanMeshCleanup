@@ -46,30 +46,6 @@ from obj_geometry import create_adjacency_structure, read_obj, read_texture
 from seam_topology import SeamTopology
 
 
-def _mesh(path: Path):
-    lines, uv, uv_faces, material = _read_obj(path)
-    points = []
-    faces = []
-    for line in lines:
-        parts = line.split()
-        if not parts:
-            continue
-        if parts[0] == "v":
-            points.append([float(value) for value in parts[1:4]])
-        elif parts[0] == "f":
-            face = []
-            for corner in parts[1:]:
-                index = int(corner.split("/")[0])
-                face.append(index - 1 if index > 0 else len(points) + index)
-            faces.append(face)
-    vertices = np.asarray(points, dtype=np.float64)
-    triangles = np.asarray(faces, dtype=np.int64)
-    if vertices.ndim != 2 or vertices.shape[1] != 3 or not np.isfinite(vertices).all():
-        raise ValueError(f"Invalid vertex coordinates in {path}.")
-    if triangles.shape != uv_faces.shape or triangles.min() < 0 or triangles.max() >= len(vertices):
-        raise ValueError(f"Invalid face indices in {path}.")
-    return lines, vertices, triangles, uv, uv_faces, material
-
 
 def _seam_ids(seam_topology: SeamTopology, vertex_count: int) -> list[list[int]]:
     seams = [seam.vertex_ids for seam in seam_topology.seams.values()]
@@ -580,23 +556,20 @@ def _resample_texture(
 def align_meshes(
     input_path: Path,
     output_path: Path,
-    seam_path: Path,
     canonical_path: Path,
 ) -> Path:
     """Fit the canonical mesh using the input topology JSON in the seam directory."""
     input_path, canonical_path = Path(input_path), Path(canonical_path)
     output_path = Path(output_path)
     canonical_seams_path = canonical_path.with_name(canonical_path.stem + "_seam_topology.json")
-    if not canonical_seams_path.is_file():
-        canonical_seams_path = canonical_path.with_name(canonical_path.stem + "_seam.csv")
-    apple_name = _apple_name_base(input_path.stem)
-    input_seams_path = Path(seam_path) / (f"{apple_name}_FullRes_seam_topology.json")
-    with input_seams_path.open(encoding="utf-8") as stream:
+    seam_file = input_path / (input_path.stem + "_seam_topology.json")
+    with seam_file.open(encoding="utf-8") as stream:
         input_topology = SeamTopology.from_dict(json.load(stream))
     with canonical_seams_path.open(encoding="utf-8") as stream:
         canonical_topology = SeamTopology.from_dict(json.load(stream))
 
     # Read in like this so it doesn't duplicate vertices when aligning meshes
+    read
     _, points, faces, uv, uv_faces, input_material = _mesh(input_path)
     lines, template, template_faces, template_uv, template_uv_faces, material_path = _mesh(canonical_path)
     

@@ -333,12 +333,12 @@ def normalize_uv_projection(input_path: Path, output_path: Path, seam_path: Path
     output_material = output_path.with_suffix(".mtl")
     output_seams = output_path.with_name(output_path.stem + "_seam_topology.json")  
 
-    mesh = read_mesh_no_textures(input_path)
-
     # Read in the obj geometry separated into vertex locations, UVs, normals, and faces
     vertex_loc, vertex_uv, vert_uv_ids, vertex_normals, face_triangles, face_uv_triangles, face_norm_triangles, mtllibs = read_obj(input_path)
-    material_path = input_path.with_suffix(".mtl")
-    texture_path = read_texture(material_path)
+
+    mesh = mn.meshFromFacesVerts(
+        face_triangles.astype(np.int32), vertex_loc.astype(np.float32), duplicateNonManifoldVertices=False
+    )
 
     # Label vertices and faces into calyx, top, and middle regions based on the original UVs and faces
     # Note that vertices will show up in multiple regions if they are shared across faces

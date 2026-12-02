@@ -10,8 +10,8 @@ from meshlib import mrmeshpy as mm
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 
-from align_meshes import _SurfaceLocator, _mesh
-from obj_geometry import read_texture
+from align_meshes import _SurfaceLocator
+from obj_geometry import read_texture, read_mesh_no_textures
 from seam_topology import SeamInfo, SeamTopology
 
 

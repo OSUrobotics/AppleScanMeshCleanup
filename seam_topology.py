@@ -189,9 +189,6 @@ class SeamTopology:
         for seam in self.seams.values():
             if len(seam.vertex_ids) < 2 or min(seam.vertex_ids) < 0 or max(seam.vertex_ids) >= vertex_count:
                 raise ValueError(f"Invalid seam vertex indices in input seam topology.")
-        for path in self.boundary_paths:
-            if len(path["vertex_ids"]) < 2 or min(path["vertex_ids"]) < 0 or max(path["vertex_ids"]) >= vertex_count:
-                raise ValueError(f"Invalid boundary path vertex indices.")
 
         self.check_geometry()
         # For every seam except the side seam, ensure that the vertex indices are unique

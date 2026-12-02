@@ -1,4 +1,12 @@
-"""Extend normalized texture charts with pixels from the opposite side of their seams."""
+"""Extend normalized texture charts with pixels from the opposite side of their seams.
+There are three seams. The first goes around the circle in the bottom right corner (the top seam), the
+second goes around the circle in the top left corner (the bottom seam). The top seam is paired with the diamond in
+the middle. It goes from (0.5, 0) to (1.0, 0.5). The bottom seam is paired with the opposite side of the diamond (0.5, 1.0)
+to (0.0, 0.5). The third seam pairs the other two sides of the diamond. The vertices that define the seam are
+defined in the seam_topology class. The locations of the circles and their size are given by _CAP_RADIUS and _CAP_CENTERs.
+
+The code extends the seams by reflecting the faces across the seams and copying the texture from the other side of
+the seam. Do not include faces around the corners (top_vertex and bottom_vertex in seam_topology). """
 
 import argparse
 from collections import Counter, defaultdict
@@ -6,7 +14,6 @@ import heapq
 import json
 import os
 import shlex
-import shutil
 import tempfile
 import warnings
 from pathlib import Path
@@ -161,7 +168,16 @@ def _get_outer_boundary(face_triangles, edge_adj, start_vertices, n, *,
         if vertex in patch_vertices else []
         for vertex, adjacent in enumerate(adjacency)
     ]
-    cut = _shortest_cut(patch_adjacency, seam[0], set(neighbors), set(seam[1:]))
+    cut = None
+    for candidate in seam:
+        try:
+            cut = _shortest_cut(patch_adjacency, candidate, set(neighbors),
+                                set(seam) - {candidate})
+            break
+        except ValueError:
+            continue
+    if cut is None:
+        raise ValueError("Cannot connect the seam to the outer ring.")
     start = cut[-1]
     first, second = neighbors[start]
     directed_boundary = {
@@ -486,16 +502,20 @@ def _expand_pixels(mesh_path, texture_path, seam_path, mesh_data=None):
                                        [cap_uvs[v] for v in seam], _CAP_CENTERS[cap_index])
         _copy_projected_faces(source, output, occupied, source_pixels, face_uvs,
                               ids, projected, scratch, scratch_covered, excluded_faces)
-        patch, outer, cut = _get_outer_boundary(
-            faces, vertex_faces, seam, _RINGS, allowed_faces=regions[name],
-            vertices=vertices, adjacency=adjacency)
         start, end = (corners[0], corners[1]) if name == "top" else (corners[3], corners[2])
         direction = end - start
         normal = np.array([direction[1], -direction[0]])
         normal /= np.linalg.norm(normal)
         if np.dot(normal, (start + end) / 2 - [0.5, 0.5]) < 0:
             normal = -normal
-        ids, projected = _line_patch(vertices, faces, patch, seam, outer, cut, start, end, normal * 0.01)
+        try:
+            patch, outer, cut = _get_outer_boundary(
+                faces, vertex_faces, seam, _RINGS, allowed_faces=regions[name],
+                vertices=vertices, adjacency=adjacency)
+            ids, projected = _line_patch(vertices, faces, patch, seam, outer, cut, start, end, normal * 0.01)
+        except ValueError as error:
+            warnings.warn(f"Skipping the {name} seam extension: {error}")
+            continue
         patch_excluded = (_exclude_long_top_seam_faces(ids, projected, excluded_faces)
                           if name == "top" else excluded_faces)
         _copy_projected_faces(source, output, occupied, source_pixels, face_uvs,
@@ -575,7 +595,8 @@ def main() -> None:
     parser.add_argument("--input-path", default=Path("NormalizedTexture/Envy_022_FullRes.obj"), type=Path)
     parser.add_argument("--output-path", default=Path("FixedTexture/Envy_022_FullRes.obj"), type=Path)
     args = parser.parse_args()
-    expand_texture_map(args.root_dir / args.input_path, args.root_dir / args.output_path)
+    seam_path = args.root_dir / "NormalizedTexture" 
+    expand_texture_map(args.root_dir / args.input_path, args.root_dir / args.output_path, seam_path=seam_path)
 
 
 if __name__ == "__main__":

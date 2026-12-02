@@ -20,12 +20,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 import zlib
 from meshlib import mrmeshpy as mm
-from filename_fixing import _write_material_file
+from filename_fixing import write_material_file
 from seam_topology import SeamInfo, SeamTopology
 import numpy as np
 from scipy.spatial import Delaunay
 from MeshLabCleanup import check_topology
-from remove_calyx import _pack_with_seams
 
 
 _TEXTURE_SIZE = 1024
@@ -471,8 +470,9 @@ def _create_topology(
     top_ring: list[int],
     bottom_ring: list[int],
     side_seam: list[int],
-    top_faces: tuple[int, int, int],
-    bottom_faces: tuple[int, int, int],
+    top_vertex: int,
+    bottom_vertex: int,
+    face_labels: tuple[list[int], list[int], list[int]],
     output_path: Path,
 ) -> None:
     top_radius = math.hypot(ms.points[top_ring[0]][0], ms.points[top_ring[0]][2])
@@ -489,8 +489,8 @@ def _create_topology(
         raise ValueError("The calyx radii must be positive and smaller than their bottom boundary radii.")
     seam_path = output_path.with_name(f"{output_path.stem}_seam_topology.json")
     records = _seam_boundary_records(ms, top_ring, bottom_ring, side_seam, top_radius, bottom_radius)
-    top_point = ms.points[top_faces[2]]
-    bottom_point = ms.points[bottom_faces[2]]
+    top_point = ms.points[top_vertex]
+    bottom_point = ms.points[bottom_vertex]
     topology = SeamTopology(
         ymin=bottom_point[1], ymax=top_point[1], top_point=top_point, bottom_point=bottom_point,
         top_shoulder_radius=top_radius, bottom_shoulder_radius=bottom_radius,
@@ -501,22 +501,35 @@ def _create_topology(
             copies = uv_copies.setdefault(vertex, [])
             if uv not in copies:
                 copies.append(uv)
+    seam_center = []
+    for indx in range (0, 3):
+        seam_center.append(0.5 * bottom_point[indx] + 0.5 * top_point[indx])
     for name, ids, center, radius in (
         ("top", top_ring, top_point, top_radius),
         ("bottom", bottom_ring, bottom_point, bottom_radius),
-        ("side", side_seam, None, None),
+        ("side", side_seam, seam_center, 0.5),
     ):
-        topology.add_seam(name, SeamInfo(
-            name, ids, [ms.points[vertex] for vertex in ids],
-            [uv_copies[vertex] for vertex in ids], center, radius,
-        ))
-    topology.add_seam("calyx", SeamInfo(
-        "calyx", ms.calyx_ring, [ms.points[vertex] for vertex in ms.calyx_ring],
-        [[_bottom_uv(ms.points[vertex], bottom_radius, calyx_radius)] for vertex in ms.calyx_ring],
-        bottom_point, calyx_radius,
+        vert_locs = []
+        for vert_id in ids:
+            loc = ms.points[vert_id]
+            vert_locs.append([loc[0], loc[1], loc[2]])
+        topology.add_seam(name, SeamInfo(name=name,
+                                         vertex_ids=ids,
+                                         vertex_locations=vert_locs,
+                                         center=(center[0], center[1], center[2]),
+                                         radius=float(radius)))
+    topology.add_seam("calyx", SeamInfo(name="calyx",
+                                        vertex_ids=ms.calyx_ring,
+                                        vertex_locations=[ms.points[vertex] for vertex in ms.calyx_ring],
+                                        center=(bottom_point[0], bottom_point[1], bottom_point[2]),
+                                        radius=float(calyx_radius)
     ))
-    topology.top_vertex = top_faces[2]
-    topology.bottom_vertex = bottom_faces[2]
+    topology.top_vertex = top_vertex
+    topology.bottom_vertex = bottom_vertex
+
+    for name, ids in (("top", face_labels[0]), ("bottom", face_labels[1]), ("middle", face_labels[2])):
+        topology.face_lists[name] = ids
+
     topology.write_to_file(seam_path, len(ms.points))
 
 
@@ -552,9 +565,12 @@ def _write_obj_with_uv(
         for point in ms.points
         if point[1] <= lowest_y + 1e-6
     )
+    top_fs = []
+    bottom_fs = []
+    middle_fs = []
     seam_vertices = set(top_ring) | set(bottom_ring) | set(side_seam)
     vertex_uvs: dict[int, tuple[float, float]] = {}
-    _write_material_file(material_path, texture_path.name)
+    write_material_file(material_path, texture_path.name)
     uv_indices: dict[tuple[int, str, str], int] = {}
     with output_path.open("w", encoding="utf-8", newline="\n") as obj_file:
         obj_file.write(f"mtllib {material_path.name}\n")
@@ -565,6 +581,12 @@ def _write_obj_with_uv(
             is_top = top_faces[0] <= face_index < top_faces[1]
             is_bottom = bottom_faces[0] <= face_index < bottom_faces[1]
             longitudes = [_longitude(ms.points[vertex]) for vertex in face]
+            if is_top:
+                top_fs.append(face_index)
+            elif is_bottom:
+                bottom_fs.append(face_index)
+            else:
+                middle_fs.append(face_index)
             if not is_top and not is_bottom and max(longitudes) - min(longitudes) > 0.5:
                 longitudes = [
                     longitude + 1.0 if longitude < 0.5 else longitude
@@ -597,6 +619,7 @@ def _write_obj_with_uv(
             )
             obj_file.write(f"f {corners}\n")
     _write_texture_map(texture_path, peak_uvs, tuple(vertex_uvs.values()))
+    return top_fs, bottom_fs, middle_fs
 
 
 def _compact_vertices(
@@ -697,7 +720,7 @@ def _create_apple(n_samples: int, output_path: Path) -> mm.Mesh:
     _check_mesh_topology(ms)
     mesh = _to_mesh(ms)
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    _write_obj_with_uv(
+    face_labels = _write_obj_with_uv(
         ms,
         top_ring,
         bottom_ring,
@@ -706,7 +729,14 @@ def _create_apple(n_samples: int, output_path: Path) -> mm.Mesh:
         bottom_faces,
         output_path=output_path,
     )
-    _create_topology(ms, top_ring, bottom_ring, side_seam, top_faces, bottom_faces, output_path)
+    _create_topology(ms=ms, 
+                     top_ring=top_ring, 
+                     bottom_ring=bottom_ring, 
+                     side_seam=side_seam, 
+                     face_labels=face_labels, 
+                     top_vertex=top_faces[2], 
+                     bottom_vertex=bottom_faces[2], 
+                     output_path=output_path)
     return mesh
 
 
