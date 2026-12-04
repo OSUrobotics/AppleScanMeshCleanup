@@ -91,15 +91,15 @@ def _place_calyx_vertices_uv(topology: SeamTopology,
     inside_and_bdry_vs = set(inside_vs) | bottom_ring_set
     boundary_vs_rev = topology.seams["calyx"].vertex_ids
     boundary_vs_rev = boundary_vs_rev.reverse()
-    x, map_vs, map_back_vs = place_in_circle(mesh=mesh, 
-                                             edge_adjacency=edge_adj,
-                                             boundary_vs = topology.seams["bottom"].vertex_ids,
-                                             inside_vs=inside_and_bdry_vs,
-                                             center=topology.bottom_vertex,
-                                             radius=_CAP_RADIUS - 0.01)
+    res_circle = place_in_circle(mesh=mesh, 
+                                edge_adjacency=edge_adj,
+                                boundary_vs = topology.seams["bottom"].vertex_ids,
+                                inside_vs=inside_and_bdry_vs,
+                                center=topology.bottom_vertex,
+                                radius=_CAP_RADIUS - 0.01)
+    x, map_vs = res_circle[0], res_circle[1]
     x[:, :] = x + _CAP_CENTERS[1]
 
-    v_set = set()
     # For the calyx ring vertices, just find the corresponding vertex texture id and put it there
     for vid in inside_vs:
         if vid in bottom_ring_set:
@@ -257,6 +257,8 @@ def _grid_patch(topology: SeamTopology, vertex_locs, vertex_uvs, vertex_uv_ids, 
     triangles_vid, traingles_uvid = _delaunay_patch(points_xz, calyx_boundary, calyx_uv_boundary, v_offset=indx_start_new_loc, v_uv_offset=indx_start_new_uv)
 
     for tri in triangles_vid:
+        n_faces = len(face_vertex_ids)
+        topology.face_lists["bottom"].add(n_faces)
         face_vertex_ids.append(tri)
     for tri in traingles_uvid:
         face_vertex_uv_ids.append(tri)

@@ -88,10 +88,10 @@ def place_in_square(mesh: mm.Mesh,
     #a_mat = np.zeros((n_constraints, n_constraints))
     b_vec = np.zeros((n_constraints, 2))
 
-    map_vs = {}
+    map_vid_to_row = {}
+    map_row_to_vid = {}
     for vid in inside_vs:
-        map_vs[vid] = []
-    map_back_vs = {}
+        map_vid_to_row[vid] = []
 
 
     # Make a flat list of all the boundary vs, duplicating the side vs and corner vs
@@ -108,8 +108,8 @@ def place_in_square(mesh: mm.Mesh,
     #   So corner_top is mapped to corners 0 and 1, corner_bottom is mapped to corners 2 and 3
     count = 0
     for i, corner in enumerate([corner_top, corner_top, corner_bottom, corner_bottom]):
-        map_vs[corner].append(count)
-        map_back_vs[count] = corner
+        map_vid_to_row[corner].append(count)
+        map_row_to_vid[count] = corner
         rows.append(count)
         cols.append(count)
         data.append(1.0)
@@ -149,8 +149,8 @@ def place_in_square(mesh: mm.Mesh,
         print(f"Corner start {corners[corner_count]}, locs start {locs[0]}")
         print(f"Corner end {corners[(corner_count + 1) % 4]}, locs end {locs[-1]}")
         for indx, vid in enumerate(vids):
-            map_vs[vid].append(count)
-            map_back_vs[count] = vid
+            map_vid_to_row[vid].append(count)
+            map_row_to_vid[count] = vid
             rows.append(count)
             cols.append(count)
             data.append(1.0)
@@ -163,19 +163,19 @@ def place_in_square(mesh: mm.Mesh,
     for v in inside_vs:
         if v in all_boundary:
             if v == corner_top or v == corner_bottom:
-                if len(map_vs[v]) != 2:
+                if len(map_vid_to_row[v]) != 2:
                     raise ValueError(f"Corner vertex {v} does not have exactly 2 mapped vertices.")
             elif v in top_seam_vs or v in bottom_seam_vs:
-                if len(map_vs[v]) != 1:
+                if len(map_vid_to_row[v]) != 1:
                     raise ValueError(f"Top or bottom seam vertex {v} does not have exactly 1 mapped vertex.")
             else:
-                if not len(map_vs[v]) == 2:
+                if not len(map_vid_to_row[v]) == 2:
                     raise ValueError(f"Side seam vertex {v} should have 2 mapped vertices.")
             continue
-        elif not len(map_vs[v]) == 0:
-            raise ValueError(f"Inside vertex {v} has a mapped vertex, but shouldn't {map_vs[v]}.")
-        map_vs[v] = [count]
-        map_back_vs[count] = v
+        elif not len(map_vid_to_row[v]) == 0:
+            raise ValueError(f"Inside vertex {v} has a mapped vertex, but shouldn't {map_vid_to_row[v]}.")
+        map_vid_to_row[v] = [count]
+        map_row_to_vid[count] = v
         count += 1
 
     if count != n_constraints:
@@ -186,14 +186,14 @@ def place_in_square(mesh: mm.Mesh,
                                                                 seam_topology=seam_topology, 
                                                                 face_vert_ids=face_vertex_indices)
 
-    for v, v_copies in map_vs.items():
+    for v, v_copies in map_vid_to_row.items():
         if len(v_copies) > 1:
             if v not in side_seam_vs:
                 raise ValueError(f"Vertex {v} has multiple copies but is not on the side seam.")
             
     # Now place the inside the vertices as 1/n * their neighbors
     for i, v in enumerate(all_inside):
-        row = map_vs[v][0]
+        row = map_vid_to_row[v][0]
         assert row >= n_edge_and_corner
 
         rows.append(row)
@@ -216,7 +216,7 @@ def place_in_square(mesh: mm.Mesh,
                 count_right += 1
 
         for neighbor, el in zip(neighbors, edge_lengths):
-            map_v = map_vs.get(neighbor, None)
+            map_v = map_vid_to_row.get(neighbor, None)
             if map_v is None:
                 raise ValueError(f"Neighbor vertex {neighbor} not found in map_vs.")
             if len(map_v) == 1:
@@ -263,9 +263,26 @@ def place_in_square(mesh: mm.Mesh,
         if nc == 1:
             print(f"Column with only one touch: {indx}, {nc}")
 
+    # map_vs takes the vertex index to the index in x
+    # map_back_vs maps the index in x back to the vertex index
+    # They should be mutually consistent. 
+    #.  Each x index maps to a single vertex index, but vertices on the sides/corners map to multiple indices in x
+    all_row_ids_in_map = set([item for row_ids in map_vid_to_row.values() for item in row_ids])
+    all_v_ids_in_map_back = set([item for item in map_row_to_vid.values()])
+    for v_id, row_ids in map_vid_to_row.items():
+        assert(v_id in all_v_ids_in_map_back)
+        for r_id in row_ids:
+            assert(r_id in all_row_ids_in_map)
+    for row_id, v_id in map_row_to_vid.items():
+        assert(v_id in all_v_ids_in_map_back)
+        assert(row_id in all_row_ids_in_map)
+
     a_mat = csc_array((data, (rows, cols)), shape=(n_constraints, n_constraints))
     x = spsolve(a_mat, b_vec)
-    return x, map_vs, map_back_vs, vs_on_left_side, vs_on_right_side
+
+    all_seam_vs = set(top_seam_vs | bottom_seam_vs | side_seam_vs)
+    all_inside_only = inside_vs - all_seam_vs
+    return x, map_vid_to_row, map_row_to_vid, vs_on_left_side, vs_on_right_side, all_seam_vs, all_inside_only
 
 
 def _expand_face_side_lists(edge_adjacency, 
@@ -357,13 +374,13 @@ def place_in_circle(mesh: mm.Mesh, edge_adjacency, boundary_vs: list[int], insid
     Place the center vertex at the origin."""
 
     count = 0
-    map_vs = {center: count}
-    map_back_vs = {count: center}
+    map_vid_to_row = {center: count}
+    map_row_to_vid = {count: center}
 
     count += 1
     for i, v in enumerate(boundary_vs):
-        map_vs[v] = count
-        map_back_vs[count] = v
+        map_vid_to_row[v] = count
+        map_row_to_vid[count] = v
         count += 1
 
     # Include the center vertex because it is pinned,
@@ -371,8 +388,8 @@ def place_in_circle(mesh: mm.Mesh, edge_adjacency, boundary_vs: list[int], insid
     for i, v in enumerate(inside_vs):
         if v in boundary_set:
             continue
-        map_vs[v] = count
-        map_back_vs[count] = v
+        map_vid_to_row[v] = count
+        map_row_to_vid[count] = v
         count += 1
 
     # The A matrix and b vector for the least squares problem will be set up here. 
@@ -423,7 +440,7 @@ def place_in_circle(mesh: mm.Mesh, edge_adjacency, boundary_vs: list[int], insid
         #n_neighbors = len(neighbors)
         #perc = 1.0 / n_neighbors
         for neighbor, el in zip(neighbors, edge_lengths):
-            map_v = map_vs.get(neighbor, None)
+            map_v = map_vid_to_row.get(neighbor, None)
             if map_v is None:
                 print(f"vertex {v}: Neighbor vertex {neighbor} not found in map_vs.")
                 raise ValueError(f"Neighbor vertex {neighbor} not found in map_vs.")
@@ -434,7 +451,23 @@ def place_in_circle(mesh: mm.Mesh, edge_adjacency, boundary_vs: list[int], insid
 
     a_mat = csc_array((data, (rows, cols)), shape=(n_constraints, n_constraints))
     x = spsolve(a_mat, b_vec)
-    return x, map_vs, map_back_vs
+
+    # map_vid_to_row takes the vertex index to the index in x
+    # map_row_to_vid maps the index in x back to the vertex index
+    # They should be mutually consistent. 
+    #.  Each x index maps to a single vertex index, but vertices on the sides/corners map to multiple 
+    all_row_ids_in_map = set([item for item in map_vid_to_row.values()])
+    all_v_ids_in_map_back = set([item for item in map_row_to_vid.values()])
+    for v_id, row_id in map_vid_to_row.items():
+        assert(v_id in all_v_ids_in_map_back)
+        assert(row_id in all_row_ids_in_map)
+    for row_id, v_id in map_row_to_vid.items():
+        assert(v_id in all_v_ids_in_map_back)
+        assert(row_id in all_row_ids_in_map)
+
+    all_inside_only = inside_vs - boundary_set
+
+    return x, map_vid_to_row, map_row_to_vid, boundary_set, all_inside_only
 
 
 def main() -> None:

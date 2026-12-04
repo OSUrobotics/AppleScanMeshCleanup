@@ -471,7 +471,7 @@ class AppleGeometryUVTests(unittest.TestCase):
             for vertex, actual in zip(ids, coordinates):
                 radius = math.hypot(*[assembly.points[vertex][i] for i in (0, 2)])
                 expected = (
-                    geometry._circle_uv(assembly.points[vertex], center, radius)
+                    geometry._top_uv(assembly.points[vertex], center, radius)
                     if start == 0 else geometry._bottom_uv(
                         assembly.points[vertex], radius,
                         math.hypot(assembly.points[assembly.calyx_ring[0]][0],

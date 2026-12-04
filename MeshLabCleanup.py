@@ -68,6 +68,26 @@ def color_mesh_by_seams(input_path: Path, output_path: Path, *, mesh: mm.Mesh | 
         for vertex in seam.vertex_ids:
             vertex_colors[mm.VertId(vertex)] = color
 
+    color = mm.Color(0, 0, 0, 255)  # Black for top corner seam
+    vertex_colors[mm.VertId(topology.seams["side"].vertex_ids[0])] = color
+    vertex_colors[mm.VertId(topology.seams["side"].vertex_ids[3])] = color
+    vertex_colors[mm.VertId(topology.seams["top"].vertex_ids[3])] = color
+    color = mm.Color(0, 255, 255, 255)  # Cyan for bottom corner seam
+    vertex_colors[mm.VertId(topology.seams["side"].vertex_ids[-1])] = color
+    vertex_colors[mm.VertId(topology.seams["bottom"].vertex_ids[-3])] = color
+
+    names = ["left_side_seam", "right_side_seam", "top", "bottom"]
+    cols = [mm.Color(128, 128, 20, 255), mm.Color(128, 20, 128, 255), mm.Color(50, 128, 0, 255), mm.Color(0, 50, 128, 255)]   
+
+    all_seams = set(topology.seams["top"].vertex_ids) | set(topology.seams["bottom"].vertex_ids) | set(topology.seams["side"].vertex_ids)
+    faces = mn.getNumpyFaces(mesh.topology)
+    for name, col in zip(names, cols):
+        if topology.face_lists[name]:
+            for f in topology.face_lists[name]:
+                for v in faces[f]:
+                    if v not in all_seams:
+                        vertex_colors[mm.VertId(v)] = col  # Yellow for left side seam vertices
+
     save_settings = mm.SaveSettings()
     save_settings.colors = vertex_colors
     mm.saveMesh(mesh, str(output_path), save_settings)

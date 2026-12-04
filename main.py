@@ -35,7 +35,7 @@ from bake_textures import (
     _projection_distance,
     bake_textures,
 )
-from align_meshes import align_meshes
+from align_quadrants import align_meshes
 
 from normalize_uv_projection import normalize_uv_projection
 from fix_texture_maps import expand_texture_map
@@ -270,12 +270,10 @@ def main():
     elif args.operation == "align_meshes":
         input_dir = root_dir / "CalyxRemoved"
         output_dir = root_dir / "AlignedMeshes"
-        seam_path = root_dir / "CalyxRemoved"
 
         canonical_path = root_dir.parent / "Canonical" / f"apple_{args.canonical}.obj"
         process_file = partial(
             align_meshes,
-            seam_path=seam_path,
             canonical_path=canonical_path
         )
     elif args.operation == "rename":

@@ -207,8 +207,10 @@ def place_uvs_in_new_locs(mesh: mm.Mesh,
                          face_triangle_indices=face_uv_ids,
                          faces=top_fs | bottom_fs)
 
-    new_top_locs, map_top, _ = place_in_circle(mesh=mesh, edge_adjacency=edge_adj, boundary_vs=top_seam_vs, inside_vs=top_vs, center=seam_topology.top_vertex, radius=_CAP_RADIUS - 0.01)
-    new_bottom_locs, map_bottom, _ = place_in_circle(mesh=mesh, edge_adjacency=edge_adj, boundary_vs=bottom_seam_vs, inside_vs=bottom_vs, center=bottom_vid, radius=_CAP_RADIUS - 0.01)
+    top_res = place_in_circle(mesh=mesh, edge_adjacency=edge_adj, boundary_vs=top_seam_vs, inside_vs=top_vs, center=seam_topology.top_vertex, radius=_CAP_RADIUS - 0.01)
+    new_top_locs, map_map_vid_to_row_top = (top_res[0], top_res[1])
+    bottom_res = place_in_circle(mesh=mesh, edge_adjacency=edge_adj, boundary_vs=bottom_seam_vs, inside_vs=bottom_vs, center=bottom_vid, radius=_CAP_RADIUS - 0.01)
+    new_bottom_locs, map_vid_to_row_bottom = (bottom_res[0], bottom_res[1])
     new_bottom_locs[:, :] += _CAP_CENTERS[1]
     new_top_locs[:, :] += _CAP_CENTERS[0]
 
@@ -225,19 +227,21 @@ def place_uvs_in_new_locs(mesh: mm.Mesh,
                          face_triangle_indices=face_uv_ids,
                          faces=middle_fs)
 
-    new_diamond_locs, map_diamond, _, _, _ = place_in_square(mesh=mesh, 
-                                                            edge_adjacency=edge_adj, 
-                                                            face_vertex_indices=face_vert_ids,
-                                                            seam_topology=seam_topology, 
-                                                            inside_vs=middle_vs,
-                                                            corners=diamond_corners)   
+    diamond_res = place_in_square(mesh=mesh, 
+                                    edge_adjacency=edge_adj, 
+                                    face_vertex_indices=face_vert_ids,
+                                    seam_topology=seam_topology, 
+                                    inside_vs=middle_vs,
+                                    corners=diamond_corners)   
+
+    new_diamond_locs, map_vid_to_row_diamond = (diamond_res[0], diamond_res[1])
 
     # Now put the new uv locations back into new_vertex_uv
     new_vertex_uv = np.copy(vertex_uv)
 
     v_set = set()
     # For the top and bottom, jsut find the corresponding vertex texture id and put it there
-    for fs, map_v, locs in zip((top_fs, bottom_fs), (map_top, map_bottom), (new_top_locs, new_bottom_locs)):
+    for fs, map_v, locs in zip((top_fs, bottom_fs), (map_map_vid_to_row_top, map_vid_to_row_bottom), (new_top_locs, new_bottom_locs)):
         for face in fs:
             # Get the face vertex vt ids
             for vt_id, vid in zip(face_uv_ids[face], face_vert_ids[face]):
@@ -253,9 +257,9 @@ def place_uvs_in_new_locs(mesh: mm.Mesh,
         face_uv_id = face_uv_ids[face]
         face_id = face_vert_ids[face]
         for vid, vt_id in zip(face_id, face_uv_id):
-            map_v = map_diamond.get(vid, None)
+            map_v = map_vid_to_row_diamond.get(vid, None)
             if map_v is None:
-                raise ValueError(f"Vertex {vid} not found in map_diamond.")
+                raise ValueError(f"Vertex {vid} not found in map_vid_to_row_diamond.")
             if len(map_v) == 1:
                 new_vertex_uv[vt_id] = new_diamond_locs[map_v[0]]
                 v_set.add(vt_id)
@@ -281,7 +285,7 @@ def place_uvs_in_new_locs(mesh: mm.Mesh,
                 else:
                     raise ValueError(f"Vertex {vid} with multiple mappings is not on either side of the seam.")
             else:
-                raise ValueError(f"Vertex {vid} has unexpected number of mappings in map_diamond: {len(map_v)}")    
+                raise ValueError(f"Vertex {vid} has unexpected number of mappings in map_vid_to_row_diamond: {len(map_v)}")    
 
     if len(v_set) != len(new_vertex_uv):
         print ("Warning: Some UVs were not assigned new locations.")
@@ -330,6 +334,7 @@ def normalize_uv_projection(input_path: Path, output_path: Path, seam_path: Path
         raise ValueError(f"Seam topology {seam_path} must contain a calyx ring.")
     output_path.parent.mkdir(parents=True, exist_ok=True)
     output_texture = output_path.with_suffix(".jpg")
+    texture_path = input_path.with_suffix(".jpg")
     output_material = output_path.with_suffix(".mtl")
     output_seams = output_path.with_name(output_path.stem + "_seam_topology.json")  
 
@@ -374,7 +379,6 @@ def normalize_uv_projection(input_path: Path, output_path: Path, seam_path: Path
     # Now copy the texture over by warping the faces to the new UV locations
     # For each of the original faces in each of the regions, get the new UV coordinates from the mapped locations
 
-    """
     # Do the actual texture copy
     f_failed = _warp_texture(texture_path=texture_path, 
                              output_texture=output_texture, 
@@ -407,7 +411,7 @@ def normalize_uv_projection(input_path: Path, output_path: Path, seam_path: Path
                 if vid in topology.seams["side"].vertex_ids:
                     print(f" Vertex {vid} is in side seam")
         print(f"Failed to warp {len(f_failed)} faces: {f_failed}")
-    """
+    #"""
     # This is just a straight copy - nothing should have changed
     with output_seams.open("w", encoding="utf-8") as stream:
         json.dump(topology.to_dict(), stream)

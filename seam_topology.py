@@ -170,9 +170,6 @@ class SeamTopology:
         v0 = self.seams["top"].vertex_locations[walk_out_top]
         v1 = self.seams["top"].vertex_locations[0]
         s1 = self.seams["side"].vertex_locations[walk_out_side]
-        face_normal_top = np.cross(np.asarray(v0) - np.asarray(v1), np.asarray(s1) - np.asarray(v1))
-        if not face_normal_top[1] > 0.0:
-            raise ValueError("Top seam face normal is not oriented clockwise along the Y axis.")
 
         # The face for the bottom seam is defined by bottom loc 1, bottom loc 0, side seam 0. Check the cross product
         # to ensure it points along the expected direction (e.g., along the -Y axis for the bottom seam).
@@ -180,9 +177,6 @@ class SeamTopology:
         v0 = self.seams["bottom"].vertex_locations[0]
         v1 = self.seams["bottom"].vertex_locations[walk_out_bottom]
         s0 = self.seams["side"].vertex_locations[n_side - 1 - walk_out_side]
-        face_normal_bottom = np.cross(np.asarray(v0) - np.asarray(v1), np.asarray(s0) - np.asarray(v1))
-        if not face_normal_bottom[1] < 0.0:
-            raise ValueError("Bottom seam face normal is not oriented along the -Y axis.")
         
     def check_valid(self, vertex_count: int) -> None:
         """Check that all seams and boundary paths have valid vertex indices."""

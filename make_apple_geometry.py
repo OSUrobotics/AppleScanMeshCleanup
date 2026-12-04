@@ -77,12 +77,14 @@ def _connect_rings(
     ms: _MeshAssembly,
     lower_ring: list[int],
     upper_ring: list[int],
-) -> None:
+) -> tuple[int, int]:
     lower_count = len(lower_ring)
     upper_count = len(upper_ring)
     lower_index = 0
     upper_index = 0
 
+    left_face = -1
+    right_face = -1
     while lower_index < lower_count or upper_index < upper_count:
         lower_boundary = (lower_index + 1) * upper_count
         upper_boundary = (upper_index + 1) * lower_count
@@ -94,21 +96,30 @@ def _connect_rings(
             next_upper = upper_ring[(upper_index + 1) % upper_count]
             ms.triangles.append((lower_vertex, next_upper, next_lower))
             ms.triangles.append((lower_vertex, upper_vertex, next_upper))
+            if left_face == -1:
+                left_face = len(ms.triangles) - 1
+            right_face = len(ms.triangles) - 1
             lower_index += 1
             upper_index += 1
         elif lower_boundary < upper_boundary:
             next_lower = lower_ring[(lower_index + 1) % lower_count]
             ms.triangles.append((lower_vertex, upper_vertex, next_lower))
+            if left_face == -1:
+                left_face = len(ms.triangles) - 1
+            right_face = len(ms.triangles) - 1
             lower_index += 1
         else:
             next_upper = upper_ring[(upper_index + 1) % upper_count]
             ms.triangles.append((lower_vertex, upper_vertex, next_upper))
+            if left_face == -1:
+                left_face = len(ms.triangles) - 1
+            right_face = len(ms.triangles) - 1
             upper_index += 1
-
+    return left_face, right_face
 
 def _create_apple_body(
     n_samples: int,
-) -> tuple[_MeshAssembly, list[int], list[int], list[int]]:
+) -> tuple[_MeshAssembly, list[int], list[int], list[int], list[int], list[int]]:
     """Create a lat-long body with n_samples vertices on each seam ring."""
     if n_samples < 3:
         raise ValueError("n_samples must be at least 3.")
@@ -129,9 +140,13 @@ def _create_apple_body(
             else _body_longitude_count(latitude, latitude_step)
         )
         rings.append(_add_ring(ms, latitude, longitude_count))
+    left_faces = []
+    right_faces = []
     for lower_ring, upper_ring in zip(rings, rings[1:]):
-        _connect_rings(ms, lower_ring, upper_ring)
-    return ms, rings[-1], rings[0], [ring[0] for ring in rings]
+        left_face, right_face = _connect_rings(ms, lower_ring, upper_ring)
+        left_faces.append(left_face)
+        right_faces.append(right_face)
+    return ms, rings[-1], rings[0], [ring[0] for ring in rings], left_faces, right_faces
 
 
 def _create_apple_top(
@@ -291,13 +306,16 @@ def _create_apple_bottom(
     return first_face, len(ms.triangles), south_pole
 
 
-def _circle_uv(
+def _top_uv(
     point: tuple[float, float, float],
     center: tuple[float, float],
     ring_radius: float,
+    b_flip: bool = False,
 ) -> tuple[float, float]:
     scale = _UV_RADIUS / ring_radius
-    return center[0] + point[0] * scale, center[1] - point[2] * scale
+    u = center[0] + point[0] * scale
+    v = center[1] + point[2] * scale
+    return u, v
 
 
 def _middle_uv(
@@ -307,7 +325,12 @@ def _middle_uv(
     top_y: float,
 ) -> tuple[float, float]:
     height = (top_y - point[1]) / (top_y - bottom_y)
-    return 0.5 + 0.5 * (longitude - height), 1.0 - 0.5 * (longitude + height)
+    u = 0.5 + 0.5 * (longitude - height)
+    v = 1.0 - 0.5 * (longitude + height)
+    u = u - 0.5
+    v = v - 0.5
+    u, v = (v + 0.5, -u + 0.5)
+    return u, v
 
 
 def _bottom_uv(
@@ -420,51 +443,6 @@ def _write_texture_map(
     )
 
 
-def _seam_boundary_records(
-    ms: _MeshAssembly,
-    top_ring: list[int],
-    bottom_ring: list[int],
-    side_seam: list[int],
-    top_radius: float,
-    bottom_radius: float,
-) -> list[tuple[list[int], list[tuple[float, float]]]]:
-    def ring_record(
-        ring: list[int],
-        center: tuple[float, float],
-        radius: float,
-    ):
-        closed_ring = [ring[0], *reversed(ring[1:]), ring[0]]
-        uvs = [_circle_uv(ms.points[vertex], center, radius) for vertex in closed_ring]
-        if center == _BOTTOM_UV_CENTER:
-            uvs = [(u, 2 * center[1] - v) for u, v in uvs]
-        return closed_ring, uvs
-
-    top_side = [top_ring[0], *reversed(top_ring[1:]), top_ring[0]]
-    right_side = side_seam
-    bottom_side = [*bottom_ring, bottom_ring[0]]
-    left_side = list(reversed(side_seam))
-    bottom_y = ms.points[bottom_ring[0]][1]
-    top_y = ms.points[top_ring[0]][1]
-
-    side_longitudes = [
-        [1.0, *[_longitude(ms.points[vertex]) for vertex in reversed(top_ring[1:])], 0.0],
-        [0.0] * len(right_side),
-        [*[_longitude(ms.points[vertex]) for vertex in bottom_ring], 1.0],
-        [1.0] * len(left_side),
-    ]
-    records = [
-        ring_record(top_ring, _TOP_UV_CENTER, top_radius),
-        ring_record(bottom_ring, _BOTTOM_UV_CENTER, bottom_radius),
-    ]
-    for side, longitudes in zip((top_side, right_side, bottom_side, left_side), side_longitudes):
-        uvs = [
-            _middle_uv(ms.points[vertex], angle, bottom_y, top_y)
-            for vertex, angle in zip(side, longitudes)
-        ]
-        records.append((side, uvs))
-    return records
-
-
 def _create_topology(
     ms: _MeshAssembly,
     top_ring: list[int],
@@ -472,6 +450,8 @@ def _create_topology(
     side_seam: list[int],
     top_vertex: int,
     bottom_vertex: int,
+    left_faces: list[int],
+    right_faces: list[int],
     face_labels: tuple[list[int], list[int], list[int]],
     output_path: Path,
 ) -> None:
@@ -488,19 +468,13 @@ def _create_topology(
     if not 0 < calyx_radius < bottom_radius or not 0 < _UV_CALYX_RADIUS < _UV_RADIUS:
         raise ValueError("The calyx radii must be positive and smaller than their bottom boundary radii.")
     seam_path = output_path.with_name(f"{output_path.stem}_seam_topology.json")
-    records = _seam_boundary_records(ms, top_ring, bottom_ring, side_seam, top_radius, bottom_radius)
     top_point = ms.points[top_vertex]
     bottom_point = ms.points[bottom_vertex]
+    top_ring.reverse()
     topology = SeamTopology(
         ymin=bottom_point[1], ymax=top_point[1], top_point=top_point, bottom_point=bottom_point,
         top_shoulder_radius=top_radius, bottom_shoulder_radius=bottom_radius,
     )
-    uv_copies = {}
-    for ids, uvs in records:
-        for vertex, uv in zip(ids, uvs):
-            copies = uv_copies.setdefault(vertex, [])
-            if uv not in copies:
-                copies.append(uv)
     seam_center = []
     for indx in range (0, 3):
         seam_center.append(0.5 * bottom_point[indx] + 0.5 * top_point[indx])
@@ -529,6 +503,8 @@ def _create_topology(
 
     for name, ids in (("top", face_labels[0]), ("bottom", face_labels[1]), ("middle", face_labels[2])):
         topology.face_lists[name] = ids
+    topology.face_lists["left_side_seam"] = left_faces
+    topology.face_lists["right_side_seam"] = right_faces
 
     topology.write_to_file(seam_path, len(ms.points))
 
@@ -597,7 +573,7 @@ def _write_obj_with_uv(
             for corner, vertex in enumerate(face):
                 point = ms.points[vertex]
                 if is_top:
-                    uv = _circle_uv(point, _TOP_UV_CENTER, top_radius)
+                    uv = _top_uv(point, _TOP_UV_CENTER, top_radius)
                 elif is_bottom:
                     uv = _bottom_uv(point, bottom_radius, calyx_radius)
                 else:
@@ -627,8 +603,8 @@ def _compact_vertices(
     top_ring: list[int],
     bottom_ring: list[int],
     side_seam: list[int],
-    top_faces: tuple[int, int, int],
-    bottom_faces: tuple[int, int, int],
+    top_face_info: tuple[int, int, int],
+    bottom_face_info: tuple[int, int, int],
 ) -> tuple[tuple[int, int, int], tuple[int, int, int]]:
     used = {vertex for face in ms.triangles for vertex in face}
     if any(vertex < 0 or vertex >= len(ms.points) for vertex in used):
@@ -637,15 +613,15 @@ def _compact_vertices(
     for vertices in (top_ring, bottom_ring, side_seam, ms.calyx_ring):
         if any(vertex not in vertex_map for vertex in vertices):
             raise ValueError("A seam references an unused or invalid vertex.")
-    if top_faces[2] not in vertex_map or bottom_faces[2] not in vertex_map:
+    if top_face_info[2] not in vertex_map or bottom_face_info[2] not in vertex_map:
         raise ValueError("A pole references an unused or invalid vertex.")
     ms.points = [ms.points[vertex] for vertex in sorted(used)]
     ms.triangles = [tuple(vertex_map[vertex] for vertex in face) for face in ms.triangles]
     for vertices in (top_ring, bottom_ring, side_seam, ms.calyx_ring):
         vertices[:] = [vertex_map[vertex] for vertex in vertices]
     return (
-        (top_faces[0], top_faces[1], vertex_map[top_faces[2]]),
-        (bottom_faces[0], bottom_faces[1], vertex_map[bottom_faces[2]]),
+        (top_face_info[0], top_face_info[1], vertex_map[top_face_info[2]]),
+        (bottom_face_info[0], bottom_face_info[1], vertex_map[bottom_face_info[2]]),
     )
 
 
@@ -709,14 +685,15 @@ def _to_mesh(ms: _MeshAssembly) -> mm.Mesh:
 
 
 def _create_apple(n_samples: int, output_path: Path) -> mm.Mesh:
-    ms, top_ring, bottom_ring, side_seam = _create_apple_body(n_samples)
+    ms, top_ring, bottom_ring, side_seam, left_faces, right_faces = _create_apple_body(n_samples)
     side_seam.reverse()
 
-    top_faces = _create_apple_top(ms, top_ring, n_samples)
-    bottom_faces = _create_apple_bottom(ms, bottom_ring)
+    first_top_face, n_tris_top, top_vertex = _create_apple_top(ms, top_ring, n_samples)
+    first_bottom_face, n_tris_bottom, bottom_vertex = _create_apple_bottom(ms, bottom_ring)
     top_faces, bottom_faces = _compact_vertices(
-        ms, top_ring, bottom_ring, side_seam, top_faces, bottom_faces
+        ms, top_ring, bottom_ring, side_seam, (first_top_face, n_tris_top, top_vertex), (first_bottom_face, n_tris_bottom, bottom_vertex)
     )
+    bottom_vertex = len(ms.points) - 1
     _check_mesh_topology(ms)
     mesh = _to_mesh(ms)
     output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -725,8 +702,8 @@ def _create_apple(n_samples: int, output_path: Path) -> mm.Mesh:
         top_ring,
         bottom_ring,
         side_seam,
-        top_faces,
-        bottom_faces,
+        (first_top_face, n_tris_top, top_vertex),
+        (first_bottom_face, n_tris_bottom, bottom_vertex),
         output_path=output_path,
     )
     _create_topology(ms=ms, 
@@ -734,8 +711,10 @@ def _create_apple(n_samples: int, output_path: Path) -> mm.Mesh:
                      bottom_ring=bottom_ring, 
                      side_seam=side_seam, 
                      face_labels=face_labels, 
-                     top_vertex=top_faces[2], 
-                     bottom_vertex=bottom_faces[2], 
+                     top_vertex=top_vertex, 
+                     bottom_vertex=bottom_vertex, 
+                     left_faces=right_faces,
+                     right_faces=left_faces,
                      output_path=output_path)
     return mesh
 
