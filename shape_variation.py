@@ -275,7 +275,7 @@ def main() -> None:
     generate.add_argument("--pca-file", nargs="?", default="./DataCanonical/model.npz", type=Path)
     generate.add_argument("--count", nargs="?", default=15, type=int)
     generate.add_argument("--output-dir", nargs="?", default="Variations", type=Path)
-    generate.add_argument("--texture-dir", nargs="?", default="BlenderRebaked", type=Path)
+    generate.add_argument("--texture-dir", nargs="?", default="FullRes", type=Path)
     generate.add_argument("--seed", type=int, help="Seed for repeatable random variations.")
 
     args = parser.parse_args()

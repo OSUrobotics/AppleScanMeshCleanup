@@ -256,7 +256,7 @@
                 "--root-dir",
                 "/Users/cindygrimm/PycharmProjects/data/ScannedModels/ProsserEnvyApples",
                 "--pca-file",
-                "AlignedMeshes/model.npz",
+                "./DataCanonical/model.npz",
                 "--count",
                 "15",
                 "--output-dir",
