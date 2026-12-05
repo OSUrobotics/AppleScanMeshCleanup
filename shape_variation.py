@@ -268,11 +268,11 @@ def main() -> None:
     analyze = commands.add_parser("analyze", help="Compute and save PCA shape parameters.")
     analyze.add_argument("--mesh-directory", nargs="?", default="AlignedMeshes", type=str)
     analyze.add_argument("--root-dir", nargs="?", default=root_dir, type=str)
-    analyze.add_argument("--output_name", nargs="?", default="model.npz", type=str)
+    analyze.add_argument("--output_name", nargs="?", default="./DataCanonical/model.npz", type=str)
 
     generate = commands.add_parser("generate", help="Generate random OBJ variations.")
     generate.add_argument("--root-dir", nargs="?", default=root_dir, type=str)
-    generate.add_argument("--pca-file", nargs="?", default="AlignedMeshes/model.npz", type=Path)
+    generate.add_argument("--pca-file", nargs="?", default="./DataCanonical/model.npz", type=Path)
     generate.add_argument("--count", nargs="?", default=15, type=int)
     generate.add_argument("--output-dir", nargs="?", default="Variations", type=Path)
     generate.add_argument("--texture-dir", nargs="?", default="BlenderRebaked", type=Path)
@@ -281,7 +281,7 @@ def main() -> None:
     args = parser.parse_args()
     if args.command == "analyze":
         mesh_path = Path(args.root_dir) / args.mesh_directory
-        output_dir = mesh_path / args.output_name
+        output_dir = Path(args.output_name)
         pca = compute_shape_variation(
             mesh_path, output_dir
         )
@@ -290,7 +290,7 @@ def main() -> None:
             f"{len(pca.components)} components to {output_dir}."
         )
     else:
-        pca_file = Path(args.root_dir) / args.pca_file
+        pca_file = Path(args.pca_file)
         paths = generate_random_variations(input_path_template=Path(args.root_dir).parent / "Canonical" / "apple_fullres.obj",
                                            input_path_texture=Path(args.root_dir) / args.texture_dir / "foo.jpg",
                                            pca_components=pca_file,
