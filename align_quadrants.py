@@ -24,7 +24,7 @@ from os import path
 import json
 from pathlib import Path
 
-from scipy.sparse import csc_array
+from scipy.sparse import coo_matrix, csc_array
 from scipy.sparse.linalg import spsolve
 
 
@@ -38,6 +38,7 @@ from uv_texture import _geodesic
 from obj_geometry import create_adjacency_structure, read_mesh_no_textures, read_obj, write_obj
 from projection_routines import place_in_circle, place_in_square, label_vs_and_fs
 from normalize_uv_projection import _warp_texture
+from project_surface import SurfaceLocator
 
 
 def _define_quadrant(mesh: mm.Mesh, edge_adjacency, seam_vertices: list[int], center_vertex: int):
@@ -287,6 +288,35 @@ def _copy_texture(texture_path: Path,
         print(f"Failed to warp {len(f_failed)} faces: {f_failed}")
 
 
+
+def _refine_fit(mesh_vertex_locs, mesh_face_triangles, canonical_vertex_locs, canonical_face_triangles, poles: list[int]):
+    """Average neighbors and project each free vertex onto its scan half."""
+
+    locator = SurfaceLocator(mesh_vertex_locs, mesh_face_triangles)
+    edges = np.concatenate((canonical_face_triangles[:, [0, 1]], canonical_face_triangles[:, [1, 2]], canonical_face_triangles[:, [2, 0]]))
+    edges.sort(axis=1)
+    edges = np.unique(edges, axis=0)
+    n_vertices_canonical = canonical_vertex_locs.shape[0]
+    graph = coo_matrix(
+        (np.ones(2 * len(edges)), (np.r_[edges[:, 0], edges[:, 1]], np.r_[edges[:, 1], edges[:, 0]])),
+        shape=(n_vertices_canonical, n_vertices_canonical),
+    ).tocsr()
+    graph = graph.tocsr()
+    degree = np.asarray(graph.sum(axis=1)).ravel()
+    if np.any(degree == 0):
+        raise ValueError("The canonical mesh has isolated vertices.")
+
+    refined = canonical_vertex_locs.copy()
+    indices = np.setdiff1d(np.arange(len(canonical_vertex_locs)), poles)
+    for _ in range(6):
+        refined[indices] = (graph[indices] @ refined) / degree[indices, None]
+        for vertex in indices:
+            face, weights, projected = locator.locate(refined[vertex])
+            # point = weights @ locator.triangles[face]
+            refined[vertex, :] = projected
+    return refined
+
+
 def align_meshes(input_path: Path, output_path: Path, canonical_path: Path):
     """ Read in the meshes (no uv coordinates) and the seam topologies then patch each"""
     mesh = read_mesh_no_textures(input_path)
@@ -306,9 +336,9 @@ def align_meshes(input_path: Path, output_path: Path, canonical_path: Path):
         mesh_face_triangles.astype(np.int32), mesh_vertex_loc.astype(np.float32), duplicateNonManifoldVertices=False
     )
     # Where the seams are
-    color_mesh_by_seams(input_path=input_path,
-                        mesh=mesh,
-                        output_path=output_path.with_suffix(".ply"))
+    #color_mesh_by_seams(input_path=input_path,
+    #                    mesh=mesh,
+    #                    output_path=output_path.with_suffix(".ply"))
     # All the projection data plus the face vertices
     #mesh_projected = _project_patches(mesh=mesh, seam_topology=mesh_topology, face_vertex_ids=mesh_face_triangles)
 
@@ -335,6 +365,11 @@ def align_meshes(input_path: Path, output_path: Path, canonical_path: Path):
                         canonical_faces=face_triangles,
                         )
 
+    new_canonical_vert_locs = _refine_fit(mesh_vertex_locs=mn.getNumpyVerts(mesh),
+                                            mesh_face_triangles=mesh_face_triangles,
+                                            canonical_vertex_locs=mn.getNumpyVerts(canonical_mesh),
+                                            canonical_face_triangles=face_triangles,
+                                            poles = [canonical_topology.top_vertex, canonical_topology.bottom_vertex])
     
     #for which_patch, patch_mesh, patch_canonical in zip(patch, mesh_projected, canonical_mesh_projected):
     #    print("Patch alignment started for a new patch")
@@ -352,18 +387,23 @@ def align_meshes(input_path: Path, output_path: Path, canonical_path: Path):
     #    mm.saveMesh(canonical_mesh, str(output_path.with_suffix(".ply")))
 
     texture_path = output_path.with_suffix(".jpg")
-    _copy_texture(texture_path=input_path.with_suffix(".jpg"), 
-                  topology=canonical_topology,
-                  vertex_uv_in_mesh=vertex_uv_canonical,
-                  vertex_uv_in_canonical=vertex_uv_canonical,
-                  face_uv_triangles=face_uv_triangles,
-                  output_texture=texture_path)
+    # Copy the texture file over 
+    if input_path.with_suffix(".jpg").exists():
+        import shutil
+        shutil.copy(input_path.with_suffix(".jpg"), texture_path)
+    #_copy_texture(texture_path=input_path.with_suffix(".jpg"), 
+    #              topology=canonical_topology,
+    #              vertex_uv_in_mesh=vertex_uv_canonical,
+    #              vertex_uv_in_canonical=vertex_uv_canonical,
+    #              face_uv_triangles=face_uv_triangles,
+    #              output_texture=texture_path)
 
     output_material = output_path.with_suffix(".mtl")
     write_material_file(output_material, texture_path.name)
 
+    verts = mn.getNumpyVerts(canonical_mesh)
     write_obj(output_path=output_path,
-              vertex_locs=canonical_mesh.points,
+              vertex_locs=new_canonical_vert_locs,
               uv_verts=vertex_uv_canonical,
               vertex_normals=vertex_normals,
               triangles=face_triangles,

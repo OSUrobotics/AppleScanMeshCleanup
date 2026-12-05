@@ -29,7 +29,6 @@ from meshlib import mrmeshnumpy as mn
 
 from MeshLibCleanup import print_mesh_topology
 
-from reconstruct_uv_by_projection import reconstruct_uv_by_projection
 from seam_topology import SeamTopology
 from uv_texture import uv_texture, _find_centers
 from filename_fixing import write_material_file, _apple_name_base
@@ -181,7 +180,7 @@ def _rename_mesh(input_path: Path, output_path: Path, use_original_material_file
                 fOut.write("\n".join(new_lines))
     else:
         output_tex_name = output_path.name.replace(output_path.suffix, tex_path.suffix)
-        _write_material_file(output_path.with_suffix(".mtl"), output_tex_name)
+        write_material_file(output_path.with_suffix(".mtl"), output_tex_name)
 
     print(f"Renaming mesh {input_path} to {output_path}, texture: {tex_name}, material: {mtl_name}")
 

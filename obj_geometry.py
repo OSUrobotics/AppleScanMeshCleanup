@@ -253,6 +253,22 @@ def compute_edge_locs_circle(verts: np.ndarray, v_ids: list[int], radius: float)
     return edge_locs
 
 
+def recalculate_normals(vertex_locs: np.ndarray, face_triangles: np.ndarray) -> np.ndarray:
+    normals = np.zeros_like(vertex_locs)
+    for findx in range(0, face_triangles.shape[0]):
+        v_ids = face_triangles[findx]
+        v0 = vertex_locs[v_ids[0], :]
+        v1 = vertex_locs[v_ids[1], :]
+        v2 = vertex_locs[v_ids[2], :]
+        tri_normal = np.cross(v1 - v0, v2 - v0)
+        tri_normal /= np.linalg.norm(tri_normal)
+        for vi in v_ids:
+            normals[vi, :] += tri_normal
+    norms = np.linalg.norm(normals, axis=1)
+    normals /= norms[:, np.newaxis]
+    return normals
+
+
 def write_obj(output_path: Path, 
               vertex_locs : np.ndarray,
               uv_verts : np.ndarray, 
@@ -261,9 +277,16 @@ def write_obj(output_path: Path,
               uv_triangles : np.ndarray, 
               face_norm_triangles: np.ndarray,
               texture_name: str,
-              material_name: str):
+              material_name: str,
+              b_calc_normals: bool = True):
 
-    b_has_normals = vertex_normals is not None and len(vertex_normals) > 0 and len(face_norm_triangles) > 0
+    if b_calc_normals:
+        vertex_normals = recalculate_normals(vertex_locs, triangles)
+        face_norm_triangles = triangles.copy()
+        b_has_normals = True
+    else:
+        b_has_normals = vertex_normals is not None and len(vertex_normals) > 0 and len(face_norm_triangles) > 0
+    
     with output_path.open("w", encoding="utf-8", newline="\n") as obj_file:
         obj_file.write(f"mtllib {material_name}\n")
         obj_file.write(f"o {texture_name}\n")

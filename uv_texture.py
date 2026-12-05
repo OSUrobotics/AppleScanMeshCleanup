@@ -33,7 +33,7 @@ from obj_geometry import read_obj
 from seam_topology import SeamInfo, SeamTopology
 
 
-_CAP_RADIUS = 0.1
+_CAP_RADIUS = 0.1 - 0.01
 _UV_PADDING = 3.0 / 1024.0
 _CAP_CENTERS = np.array([
     [0.9 - _UV_PADDING, 0.1 + _UV_PADDING],

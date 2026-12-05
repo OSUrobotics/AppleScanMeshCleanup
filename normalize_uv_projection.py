@@ -27,7 +27,6 @@ from obj_geometry import read_obj, read_texture, read_mesh_no_textures, write_ob
 from uv_texture import write_texture_uvs, _CAP_RADIUS, _CAP_CENTERS, _UV_PADDING
 from projection_routines import place_in_circle, place_in_square, label_vs_and_fs
 
-
 _TEXTURE_PADDING_PIXELS = 4
 
 
@@ -207,9 +206,9 @@ def place_uvs_in_new_locs(mesh: mm.Mesh,
                          face_triangle_indices=face_uv_ids,
                          faces=top_fs | bottom_fs)
 
-    top_res = place_in_circle(mesh=mesh, edge_adjacency=edge_adj, boundary_vs=top_seam_vs, inside_vs=top_vs, center=seam_topology.top_vertex, radius=_CAP_RADIUS - 0.01)
+    top_res = place_in_circle(mesh=mesh, edge_adjacency=edge_adj, boundary_vs=top_seam_vs, inside_vs=top_vs, center=seam_topology.top_vertex, radius=_CAP_RADIUS)
     new_top_locs, map_map_vid_to_row_top = (top_res[0], top_res[1])
-    bottom_res = place_in_circle(mesh=mesh, edge_adjacency=edge_adj, boundary_vs=bottom_seam_vs, inside_vs=bottom_vs, center=bottom_vid, radius=_CAP_RADIUS - 0.01)
+    bottom_res = place_in_circle(mesh=mesh, edge_adjacency=edge_adj, boundary_vs=bottom_seam_vs, inside_vs=bottom_vs, center=bottom_vid, radius=_CAP_RADIUS)
     new_bottom_locs, map_vid_to_row_bottom = (bottom_res[0], bottom_res[1])
     new_bottom_locs[:, :] += _CAP_CENTERS[1]
     new_top_locs[:, :] += _CAP_CENTERS[0]

@@ -258,7 +258,7 @@
                 "--pca-file",
                 "AlignedMeshes/model.npz",
                 "--count",
-                "1",
+                "15",
                 "--output-dir",
                 "Variations"
             ]

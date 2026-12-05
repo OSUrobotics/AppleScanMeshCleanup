@@ -9,8 +9,10 @@ to create random OBJ variations.
 import argparse
 from dataclasses import dataclass
 from pathlib import Path
-import re
 from typing import Iterable
+from obj_geometry import read_obj, write_obj
+from filename_fixing import _split_filename_into_apple_type_and_number, write_material_file
+from MeshLabCleanup import _process_mesh
 
 import numpy as np
 
@@ -23,52 +25,10 @@ class ShapePCA:
     components: np.ndarray
     explained_variance: np.ndarray
     weights: np.ndarray
-    mesh_names: tuple[str, ...]
-    template_lines: tuple[str, ...]
+    apple_name: str
+    mesh_name: str
+    apple_ids: list[int]
     template_name: str
-
-
-def _read_obj(path: Path) -> tuple[list[str], np.ndarray, tuple[tuple[int, ...], ...]]:
-    lines = path.read_text(encoding="utf-8").splitlines()
-    vertices = []
-    faces = []
-
-    for line_number, line in enumerate(lines, start=1):
-        fields = line.partition("#")[0].split()
-        if not fields:
-            continue
-        if fields[0] == "v":
-            if len(fields) < 4:
-                raise ValueError(f"{path}:{line_number}: expected three vertex coordinates.")
-            try:
-                vertex = [float(value) for value in fields[1:4]]
-            except ValueError as error:
-                raise ValueError(f"{path}:{line_number}: invalid vertex coordinates.") from error
-            if not np.isfinite(vertex).all():
-                raise ValueError(f"{path}:{line_number}: vertex coordinates must be finite.")
-            vertices.append(vertex)
-        elif fields[0] == "f":
-            if len(fields) < 4:
-                raise ValueError(f"{path}:{line_number}: a face must have at least three vertices.")
-            face = []
-            for corner in fields[1:]:
-                try:
-                    index = int(corner.split("/", 1)[0])
-                except ValueError as error:
-                    raise ValueError(f"{path}:{line_number}: invalid face vertex index.") from error
-                if index == 0:
-                    raise ValueError(f"{path}:{line_number}: OBJ vertex indices cannot be zero.")
-                resolved = index - 1 if index > 0 else len(vertices) + index
-                if resolved < 0 or resolved >= len(vertices):
-                    raise ValueError(f"{path}:{line_number}: face vertex index is out of range.")
-                face.append(resolved)
-            faces.append(tuple(face))
-
-    if not vertices:
-        raise ValueError(f"{path} contains no vertices.")
-    if not faces:
-        raise ValueError(f"{path} contains no faces.")
-    return lines, np.asarray(vertices, dtype=np.float64), tuple(faces)
 
 
 def _mesh_paths(mesh_paths: str | Path | Iterable[str | Path]) -> list[Path]:
@@ -97,8 +57,9 @@ def _save_shape_pca(pca: ShapePCA, output_path: Path) -> None:
             components=pca.components,
             explained_variance=pca.explained_variance,
             weights=pca.weights,
-            mesh_names=np.asarray(pca.mesh_names, dtype=np.str_),
-            template_lines=np.asarray(pca.template_lines, dtype=np.str_),
+            apple_name=np.asarray(pca.apple_name, dtype=np.str_),
+            apple_ids=np.asarray(pca.apple_ids, dtype=np.int_),
+            mesh_name=np.asarray(pca.mesh_name, dtype=np.str_),
             template_name=np.asarray(pca.template_name, dtype=np.str_),
         )
 
@@ -115,12 +76,19 @@ def compute_shape_variation(
     """
     output_path = Path(output_path)
     paths = _mesh_paths(mesh_paths)
-    template_lines, template_vertices, template_faces = _read_obj(paths[0])
-    all_vertices = [template_vertices]
+    template_mesh_parts = read_obj(paths[0])
+    all_vertices = [template_mesh_parts[0]]
 
+    mesh_name_parts = paths[0].name.split("_")
+    mesh_name = mesh_name_parts[2].split(".")[0]
+
+    apple_ids = []
     for path in paths[1:]:
-        _, vertices, faces = _read_obj(path)
-        if len(vertices) != len(template_vertices) or faces != template_faces:
+        apple_name, apple_id = _split_filename_into_apple_type_and_number(path.name)
+        apple_ids.append(apple_id)
+        mesh_parts = read_obj(path)
+        vertices, faces = mesh_parts[0], mesh_parts[2]
+        if len(vertices) != len(template_mesh_parts[0]) or faces != template_mesh_parts[2]:
             raise ValueError(
                 f"Mesh {path} does not have the same vertex count and face topology as {paths[0]}."
             )
@@ -146,8 +114,9 @@ def compute_shape_variation(
         components=components,
         explained_variance=eigenvalues,
         weights=centered @ components.T,
-        mesh_names=tuple(path.name for path in paths),
-        template_lines=tuple(template_lines),
+        apple_name=apple_name,
+        apple_ids=apple_ids,
+        mesh_name=mesh_name,
         template_name=paths[0].name,
     )
     _save_shape_pca(pca, output_path)
@@ -164,8 +133,9 @@ def _load_shape_pca(model: ShapePCA | str | Path) -> ShapePCA:
                 components=np.array(archive["components"], dtype=np.float64),
                 explained_variance=np.array(archive["explained_variance"], dtype=np.float64),
                 weights=np.array(archive["weights"], dtype=np.float64),
-                mesh_names=tuple(str(name) for name in archive["mesh_names"]),
-                template_lines=tuple(str(line) for line in archive["template_lines"]),
+                apple_ids=np.array(archive["apple_ids"], dtype=np.int_),
+                apple_name=str(archive["apple_name"].item()),
+                mesh_name=str(archive["mesh_name"].item()),
                 template_name=str(archive["template_name"].item()),
             )
 
@@ -185,41 +155,20 @@ def _load_shape_pca(model: ShapePCA | str | Path) -> ShapePCA:
         raise ValueError("PCA data must contain only finite values.")
     if np.any(pca.explained_variance < 0):
         raise ValueError("PCA explained variance cannot be negative.")
-    if not pca.template_lines or not pca.template_name:
+    if not pca.template_name:
         raise ValueError("The PCA model is missing its OBJ template.")
-    vertex_count = sum(
-        1 for line in pca.template_lines if line.partition("#")[0].split()[:1] == ["v"]
-    )
-    if vertex_count * 3 != dimension:
-        raise ValueError("The PCA mean does not match the template OBJ vertex count.")
+    if not pca.mesh_name:
+        raise ValueError("The PCA model is missing its mesh name.")
     return pca
 
 
-def _write_obj(template_lines: tuple[str, ...], vertices: np.ndarray, output_path: Path) -> None:
-    vertex_index = 0
-    output_lines = []
-    vertex_line = re.compile(r"^(\s*v\s+)(\S+)(\s+)(\S+)(\s+)(\S+)(.*)$")
-    for line in template_lines:
-        if line.partition("#")[0].split()[:1] != ["v"]:
-            output_lines.append(line)
-            continue
-        match = vertex_line.match(line)
-        if match is None:
-            raise ValueError(f"Cannot preserve vertex line in OBJ template: {line!r}")
-        x, y, z = (format(float(value), ".17g") for value in vertices[vertex_index])
-        output_lines.append(
-            f"{match.group(1)}{x}{match.group(3)}{y}{match.group(5)}{z}{match.group(7)}"
-        )
-        vertex_index += 1
-
-    output_path.write_text("\n".join(output_lines) + "\n", encoding="utf-8")
-
-
 def generate_random_variations(
-    pca_components: ShapePCA | str | Path,
-    num_variations: int,
-    output_dir: str | Path,
-    seed: int | None = None,
+        input_path_template: str | Path,
+        input_path_texture: str | Path,
+        pca_components: ShapePCA | str | Path,
+        num_variations: int,
+        output_dir: str | Path,
+        seed: int | None = None,
 ) -> list[Path]:
     """Write random OBJ meshes sampled from a saved shape PCA model.
 
@@ -236,20 +185,59 @@ def generate_random_variations(
     directory.mkdir(parents=True, exist_ok=True)
     width = max(4, len(str(num_variations)))
     output_paths = [
-        directory / f"variation_{index:0{width}d}.obj"
+        directory / f"{pca.apple_name}_var_{index:0{width}d}.obj"
         for index in range(1, num_variations + 1)
     ]
+
+    template_parts = read_obj(input_path_template)
+    vertex_loc, vertex_uv, vert_uv_ids, vertex_normals, face_triangles, face_uv_triangles, face_norm_ids, mtllibs = template_parts    
 
     rng = np.random.default_rng(seed)
     random_weights = rng.normal(size=(num_variations, len(pca.components)))
     random_weights *= np.sqrt(pca.explained_variance)
     generated = pca.mean + random_weights @ pca.components
+    temp_path = output_paths[0].with_name("temp.obj")
     for output_path, flat_vertices in zip(output_paths, generated):
-        _write_obj(
-            pca.template_lines,
-            flat_vertices.reshape(-1, 3),
-            output_path,
-        )
+        # Set the vertex locs to be the generated ones and grab one of the textures at random
+        texture_name = output_path.stem + ".jpg"
+        write_obj(output_path=temp_path,
+                  vertex_locs=flat_vertices.reshape(-1, 3),
+                  uv_verts=vertex_uv,
+                  vertex_normals=vertex_normals,
+                  triangles=face_triangles,
+                  uv_triangles=face_uv_triangles,
+                  face_norm_triangles=face_norm_ids,
+                  texture_name=texture_name,
+                  material_name=output_path.with_suffix(".mtl").name
+                  )
+        write_material_file(material_path=output_path.with_suffix(".mtl"),
+                            texture_filename=texture_name,
+                            b_use_color_kd=False)
+        _process_mesh(temp_path, temp_path, Path("./MeshLabScripts/post_variations.mlx"))
+
+        mesh_parts = read_obj(temp_path)
+        vertex_loc, vertex_uv, vert_uv_ids, vertex_normals, face_triangles, face_uv_triangles, face_norm_ids, mtllibs = mesh_parts
+        write_obj(output_path=output_path,
+                  vertex_locs=vertex_loc,
+                  uv_verts=vertex_uv,
+                  vertex_normals=vertex_normals,
+                  triangles=face_triangles,
+                  uv_triangles=face_uv_triangles,
+                  face_norm_triangles=face_norm_ids,
+                  texture_name=texture_name,
+                  material_name=output_path.with_suffix(".mtl").name
+                  )
+
+        # Copy the texture file over to the output directory
+        texture_id_indx = int(np.random.uniform(0, len(pca.apple_ids)))
+        texture_id = pca.apple_ids[texture_id_indx]
+
+        input_texture_name = f"{pca.apple_name}_{texture_id:03d}_{pca.mesh_name}.jpg"
+        texture_source = Path(input_path_texture).with_name(input_texture_name)
+        texture_destination = output_path.with_name(texture_name)
+        if texture_source.exists():
+            import shutil
+            shutil.copy(texture_source, texture_destination)
     return output_paths
 
 
@@ -266,8 +254,9 @@ def main() -> None:
     generate = commands.add_parser("generate", help="Generate random OBJ variations.")
     generate.add_argument("--root-dir", nargs="?", default=root_dir, type=str)
     generate.add_argument("--pca-file", nargs="?", default="AlignedMeshes/model.npz", type=Path)
-    generate.add_argument("--count", nargs="?", default=1, type=int)
+    generate.add_argument("--count", nargs="?", default=15, type=int)
     generate.add_argument("--output-dir", nargs="?", default="Variations", type=Path)
+    generate.add_argument("--texture-dir", nargs="?", default="BlenderRebaked", type=Path)
     generate.add_argument("--seed", type=int, help="Seed for repeatable random variations.")
 
     args = parser.parse_args()
@@ -278,16 +267,17 @@ def main() -> None:
             mesh_path, output_dir
         )
         print(
-            f"Saved PCA for {len(pca.mesh_names)} meshes with "
+            f"Saved PCA for {len(pca.apple_ids)} meshes with "
             f"{len(pca.components)} components to {output_dir}."
         )
     else:
         pca_file = Path(args.root_dir) / args.pca_file
-        paths = generate_random_variations(
-            pca_file,
-            args.count,
-            Path(args.root_dir) / args.output_dir,
-            seed=args.seed
+        paths = generate_random_variations(input_path_template=Path(args.root_dir).parent / "Canonical" / "apple_fullres.obj",
+                                           input_path_texture=Path(args.root_dir) / args.texture_dir / "foo.jpg",
+                                           pca_components=pca_file,
+                                           num_variations=args.count,
+                                           output_dir=Path(args.root_dir) / args.output_dir,
+                                           seed=args.seed
         )
         print(f"Wrote {len(paths)} shape variations to {Path(args.root_dir) / args.output_dir}.")
 

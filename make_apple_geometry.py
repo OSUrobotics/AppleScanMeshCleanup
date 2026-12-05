@@ -25,12 +25,10 @@ from seam_topology import SeamInfo, SeamTopology
 import numpy as np
 from scipy.spatial import Delaunay
 from MeshLabCleanup import check_topology
+from uv_texture import _CAP_RADIUS, _CAP_CENTERS, _UV_PADDING
 
 
-_TEXTURE_SIZE = 1024
-_TOP_UV_CENTER = (0.9, 0.1)
-_BOTTOM_UV_CENTER = (0.1, 0.9)
-_UV_RADIUS = 0.1
+_TEXTURE_SIZE = 4096
 _UV_CALYX_RADIUS = 0.05
 _CENTER_DOT_RADIUS = 0.012
 _AXIS_LINE_HALF_WIDTH = 0.004
@@ -117,6 +115,7 @@ def _connect_rings(
             upper_index += 1
     return left_face, right_face
 
+
 def _create_apple_body(
     n_samples: int,
 ) -> tuple[_MeshAssembly, list[int], list[int], list[int], list[int], list[int]]:
@@ -195,9 +194,9 @@ def _create_apple_bottom(
             math.hypot(ms.points[bottom_ring[0]][0], ms.points[bottom_ring[0]][2]),
         )
     )
-    calyx_latitude = -85.0
+    calyx_latitude = -80.0
     intervals = max(1, math.ceil(
-        0.5 * math.radians(bottom_latitude - calyx_latitude) / target_edge_length
+        0.7 * math.radians(bottom_latitude - calyx_latitude) / target_edge_length
     ))
     previous_ring = bottom_ring
     for index in range(1, intervals + 1):
@@ -214,11 +213,11 @@ def _create_apple_bottom(
         dtype=np.float64,
     )
     radius = max(np.linalg.norm(boundary, axis=1))
-    target_edge_length = min(target_edge_length, radius)
+    target_edge_length = 0.75 * min(target_edge_length, radius)
     grid_radius = radius - target_edge_length / 2
     if grid_radius <= 0:
         raise ValueError("The bottom boundary is too small for the requested grid spacing.")
-    n_grid_points = max(3, math.ceil(grid_radius / target_edge_length))
+    n_grid_points = max(7, math.ceil(grid_radius / target_edge_length))
     grid_spacing = grid_radius / n_grid_points
     for _ in range(n_grid_points):
         grid_extent = math.ceil(grid_radius / grid_spacing)
@@ -312,10 +311,22 @@ def _top_uv(
     ring_radius: float,
     b_flip: bool = False,
 ) -> tuple[float, float]:
-    scale = _UV_RADIUS / ring_radius
-    u = center[0] + point[0] * scale
-    v = center[1] + point[2] * scale
+    in_zero_to_one = np.hypot(point[0], point[2]) / ring_radius
+    #in_zero_to_one = in_zero_to_one ** 2
+    theta = math.atan2(point[2], point[0])
+    scale = in_zero_to_one * _CAP_RADIUS
+    u = center[0] + np.cos(theta) * scale
+    v = center[1] + np.sin(theta) * scale
     return u, v
+
+
+max_longitude = 0.0
+
+def _sigmoid(x: float) -> float:
+    # shift 0 to  1 to -6 to 6
+    x = (x - 0.5) * 12.0
+    curve = 1.0 / (1.0 + np.exp(-x))
+    return curve
 
 
 def _middle_uv(
@@ -324,13 +335,36 @@ def _middle_uv(
     bottom_y: float,
     top_y: float,
 ) -> tuple[float, float]:
-    height = (top_y - point[1]) / (top_y - bottom_y)
-    u = 0.5 + 0.5 * (longitude - height)
-    v = 1.0 - 0.5 * (longitude + height)
+    # This is overly complicated, but longitude is 0 to 1 in one direction, height is 0 to 1 in the other
+    #. Probably would be better as x,y and rotate by 45 degrees to simplify the mapping
+    scl_padding = 0.5 - _UV_PADDING
+    height_zero_to_one = (top_y - point[1]) / (top_y - bottom_y)
+    max_sigmoid = _sigmoid(1.0)
+    height_zero_to_one_sigmoid = _sigmoid(height_zero_to_one) / max_sigmoid
+    height = _UV_PADDING + scl_padding * height_zero_to_one_sigmoid
+    longitude = _UV_PADDING + scl_padding * (longitude)
+    u = 0.5 + (longitude - height)
+    v = 1.0 - _UV_PADDING - (longitude + height)
     u = u - 0.5
     v = v - 0.5
     u, v = (v + 0.5, -u + 0.5)
-    return u, v
+
+    global max_longitude
+    if longitude > max_longitude:
+        max_longitude = longitude
+        print(f"New max_longitude: {max_longitude}")
+    height_zero_to_one = (top_y - point[1]) / (top_y - bottom_y)
+    longitude_scaled = 1.0 - 2.0 * longitude
+    assert 0 <= height_zero_to_one <= 1, f"height_zero_to_one={height_zero_to_one}"
+    assert 0 <= longitude_scaled <= 2, f"longitude_scaled={longitude_scaled}"
+    x = _UV_PADDING + longitude_scaled * (1.0 - 2.0 * _UV_PADDING)
+    y = _UV_PADDING + height_zero_to_one * (1.0 - 2.0 * _UV_PADDING)
+    assert _UV_PADDING <= x <= 1.0 - _UV_PADDING and _UV_PADDING <= y <= 1.0 - _UV_PADDING, f"x={x}, y={y}"
+    # Rotate 45 degrees and scale to fit in diamond
+    diag_edge_length = math.sqrt(0.5**2 + 0.5**2)
+    x_rot = (x - 0.5) * diag_edge_length * math.cos(math.pi / 4) - (y - 0.5) * diag_edge_length * math.sin(math.pi / 4) + 0.5
+    y_rot = (x - 0.5) * diag_edge_length * math.sin(math.pi / 4) + (y - 0.5) * diag_edge_length * math.cos(math.pi / 4) + 0.5
+    return x_rot, y_rot
 
 
 def _bottom_uv(
@@ -338,14 +372,18 @@ def _bottom_uv(
 ) -> tuple[float, float]:
     """Map the calyx and surrounding annulus to their respective UV radii."""
     radius = math.hypot(point[0], point[2])
+
+    theta = math.atan2(point[2], point[0])
+    outer_radius = _CAP_RADIUS
     if radius <= calyx_radius:
-        scale = _UV_CALYX_RADIUS / calyx_radius
+        scale = (outer_radius * 0.5) * radius / calyx_radius
     else:
-        uv_radius = _UV_CALYX_RADIUS + (radius - calyx_radius) * (
-            _UV_RADIUS - _UV_CALYX_RADIUS
-        ) / (ring_radius - calyx_radius)
-        scale = uv_radius / radius
-    return _BOTTOM_UV_CENTER[0] + point[0] * scale, _BOTTOM_UV_CENTER[1] + point[2] * scale
+        in_zero_one = (radius - calyx_radius) / (ring_radius - calyx_radius)
+        assert 0 <= in_zero_one <= 1.0001, f"in_zero_one={in_zero_one}"
+        scale = in_zero_one * (outer_radius) + (1 - in_zero_one) * (outer_radius * 0.5)
+
+    assert 0 <= scale <= outer_radius + 0.0001, f"scale={scale}"
+    return _CAP_CENTERS[1][0] + np.cos(theta) * scale, _CAP_CENTERS[1][1] + np.sin(theta) * scale
 
 
 def _longitude(point: tuple[float, float, float]) -> float:
@@ -385,6 +423,7 @@ def _write_texture_map(
                     vertex_dot_pixels.add((row, column))
 
     image = bytearray()
+    radius = _CAP_RADIUS
     for row in range(_TEXTURE_SIZE):
         v = 1.0 - (row + 0.5) / _TEXTURE_SIZE
         image.append(0)
@@ -405,17 +444,17 @@ def _write_texture_map(
                     color = (144, 238, 144)
                 elif abs(u + v - 0.5) <= _SEAM_LINE_HALF_WIDTH * math.sqrt(2):
                     color = (173, 216, 230)
-            if (u - _TOP_UV_CENTER[0]) ** 2 + (v - _TOP_UV_CENTER[1]) ** 2 <= _UV_RADIUS**2:
+            if (u - _CAP_CENTERS[0][0]) ** 2 + (v - _CAP_CENTERS[0][1]) ** 2 <= radius**2:
                 color = (0, 255, 0)
-            if (u - _BOTTOM_UV_CENTER[0]) ** 2 + (v - _BOTTOM_UV_CENTER[1]) ** 2 <= _UV_RADIUS**2:
+            if (u - _CAP_CENTERS[1][0]) ** 2 + (v - _CAP_CENTERS[1][1]) ** 2 <= radius**2:
                 color = (100, 50, 228)
-                if (u - _BOTTOM_UV_CENTER[0]) ** 2 + (v - _BOTTOM_UV_CENTER[1]) ** 2 <= _UV_CALYX_RADIUS**2:
+                if (u - _CAP_CENTERS[1][0]) ** 2 + (v - _CAP_CENTERS[1][1]) ** 2 <= _UV_CALYX_RADIUS**2:
                     color = (50, 100, 228)
-            for center in (_TOP_UV_CENTER, _BOTTOM_UV_CENTER):
+            for center in (_CAP_CENTERS[0], _CAP_CENTERS[1]):
                 du, dv = u - center[0], v - center[1]
                 if du * du + dv * dv <= _CENTER_DOT_RADIUS**2:
                     color = (128, 128, 128)
-                elif 0.0 < du <= _UV_RADIUS and abs(dv) <= _AXIS_LINE_HALF_WIDTH:
+                elif 0.0 < du <= radius and abs(dv) <= _AXIS_LINE_HALF_WIDTH:
                     color = (0, 0, 0)
             if (row, column) in vertex_dot_pixels:
                 color = (128, 128, 128)
@@ -465,7 +504,7 @@ def _create_topology(
     calyx_point = ms.points[ms.calyx_ring[0]]
     calyx_radius = math.hypot(calyx_point[0], calyx_point[2])
     # Add the calyx ring to the seam topology records
-    if not 0 < calyx_radius < bottom_radius or not 0 < _UV_CALYX_RADIUS < _UV_RADIUS:
+    if not 0 < calyx_radius < bottom_radius or not 0 < _UV_CALYX_RADIUS < _CAP_RADIUS:
         raise ValueError("The calyx radii must be positive and smaller than their bottom boundary radii.")
     seam_path = output_path.with_name(f"{output_path.stem}_seam_topology.json")
     top_point = ms.points[top_vertex]
@@ -529,7 +568,7 @@ def _write_obj_with_uv(
     calyx_point = ms.points[ms.calyx_ring[0]]
     calyx_radius = math.hypot(calyx_point[0], calyx_point[2])
     # Add the calyx ring to the seam topology records
-    if not 0 < calyx_radius < bottom_radius or not 0 < _UV_CALYX_RADIUS < _UV_RADIUS:
+    if not 0 < calyx_radius < bottom_radius or not 0 < _UV_CALYX_RADIUS < _CAP_RADIUS:
         raise ValueError("The calyx radii must be positive and smaller than their bottom boundary radii.")
     bottom_y = ms.points[bottom_ring[0]][1]
     top_y = ms.points[top_ring[0]][1]
@@ -573,9 +612,9 @@ def _write_obj_with_uv(
             for corner, vertex in enumerate(face):
                 point = ms.points[vertex]
                 if is_top:
-                    uv = _top_uv(point, _TOP_UV_CENTER, top_radius)
+                    uv = _top_uv(point, _CAP_CENTERS[0], top_radius)
                 elif is_bottom:
-                    uv = _bottom_uv(point, bottom_radius, calyx_radius)
+                    uv = _bottom_uv(point, ring_radius=bottom_radius, calyx_radius=calyx_radius)
                 else:
                     uv = _middle_uv(point, longitudes[corner], bottom_y, top_y)
                 face_uvs.append(uv)
@@ -688,7 +727,7 @@ def _create_apple(n_samples: int, output_path: Path) -> mm.Mesh:
     ms, top_ring, bottom_ring, side_seam, left_faces, right_faces = _create_apple_body(n_samples)
     side_seam.reverse()
 
-    first_top_face, n_tris_top, top_vertex = _create_apple_top(ms, top_ring, n_samples)
+    first_top_face, n_tris_top, top_vertex = _create_apple_top(ms, top_ring, int (n_samples * 1.5))
     first_bottom_face, n_tris_bottom, bottom_vertex = _create_apple_bottom(ms, bottom_ring)
     top_faces, bottom_faces = _compact_vertices(
         ms, top_ring, bottom_ring, side_seam, (first_top_face, n_tris_top, top_vertex), (first_bottom_face, n_tris_bottom, bottom_vertex)
@@ -729,10 +768,12 @@ def _main(argv=None):
     args = parser.parse_args(argv)
 
     output_path = Path(args.output_file)
-    for n_samples, tag in ((15, "lowres"), (33, "hires"), (60, "fullres")):
-        output_path_tagged = output_path.with_name(output_path.stem + f"_{tag}.obj")
-        mesh = _create_apple(n_samples=n_samples, output_path=output_path_tagged)
-        check_topology(output_path_tagged, output_path_tagged, mesh=mesh)
+    #for n_samples, tag in ((15, "lowres"), (33, "hires"), (60, "fullres")):
+    n_samples = 60
+    tag = "fullres"
+    output_path_tagged = output_path.with_name(output_path.stem + f"_{tag}.obj")
+    mesh = _create_apple(n_samples=n_samples, output_path=output_path_tagged)
+    check_topology(output_path_tagged, output_path_tagged, mesh=mesh)
 
 
 if __name__ == '__main__':
