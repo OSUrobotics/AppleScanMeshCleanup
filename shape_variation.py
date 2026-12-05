@@ -64,6 +64,19 @@ def _save_shape_pca(pca: ShapePCA, output_path: Path) -> None:
         )
 
 
+def _keep_similar_to_original(
+    pca: ShapePCA,
+    which: int,
+    closeness_scale: float = 0.2,
+    rng: np.random.Generator | None = None,
+) -> np.ndarray:
+    """Reconstruct a sample after perturbing its saved PCA weights."""
+    if rng is None:
+        rng = np.random.default_rng()
+    perturbation = rng.normal(size=len(pca.components)) * np.sqrt(pca.explained_variance) * closeness_scale
+    return pca.mean + (pca.weights[which] + perturbation) @ pca.components
+
+
 def compute_shape_variation(
     mesh_paths: str | Path | Iterable[str | Path],
     output_path: str | Path,
@@ -82,13 +95,14 @@ def compute_shape_variation(
     mesh_name_parts = paths[0].name.split("_")
     mesh_name = mesh_name_parts[2].split(".")[0]
 
-    apple_ids = []
+    apple_name, first_apple_id = _split_filename_into_apple_type_and_number(paths[0].name)
+    apple_ids = [first_apple_id]
     for path in paths[1:]:
-        apple_name, apple_id = _split_filename_into_apple_type_and_number(path.name)
+        _, apple_id = _split_filename_into_apple_type_and_number(path.name)
         apple_ids.append(apple_id)
         mesh_parts = read_obj(path)
-        vertices, faces = mesh_parts[0], mesh_parts[2]
-        if len(vertices) != len(template_mesh_parts[0]) or faces != template_mesh_parts[2]:
+        vertices, faces = mesh_parts[0], mesh_parts[4]
+        if len(vertices) != len(template_mesh_parts[0]) or not np.array_equal(faces, template_mesh_parts[4]):
             raise ValueError(
                 f"Mesh {path} does not have the same vertex count and face topology as {paths[0]}."
             )
@@ -148,6 +162,8 @@ def _load_shape_pca(model: ShapePCA | str | Path) -> ShapePCA:
         raise ValueError("PCA explained variance does not match the component count.")
     if pca.weights.ndim != 2 or pca.weights.shape[1] != len(pca.components):
         raise ValueError("PCA sample weights do not match the component count.")
+    if len(pca.weights) == 0:
+        raise ValueError("The PCA model must contain at least one sample's weights.")
     if not all(
         np.isfinite(array).all()
         for array in (pca.mean, pca.components, pca.explained_variance, pca.weights)
@@ -170,10 +186,10 @@ def generate_random_variations(
         output_dir: str | Path,
         seed: int | None = None,
 ) -> list[Path]:
-    """Write random OBJ meshes sampled from a saved shape PCA model.
+    """Write random OBJ meshes near samples from a saved shape PCA model.
 
-    Component weights are sampled independently from normal distributions
-    scaled by each component's standard deviation.
+    Perturb each selected sample's saved weights with normal noise scaled by
+    each component's standard deviation.
     """
     if isinstance(num_variations, bool) or not isinstance(num_variations, int) or num_variations < 0:
         raise ValueError("The number of variations must be a non-negative integer.")
@@ -184,20 +200,26 @@ def generate_random_variations(
     directory = Path(output_dir)
     directory.mkdir(parents=True, exist_ok=True)
     width = max(4, len(str(num_variations)))
-    output_paths = [
-        directory / f"{pca.apple_name}_var_{index:0{width}d}.obj"
-        for index in range(1, num_variations + 1)
-    ]
+    if len(pca.apple_ids) == 0:
+        raise ValueError("The PCA model must contain at least one apple ID for texture selection.")
 
     template_parts = read_obj(input_path_template)
     vertex_loc, vertex_uv, vert_uv_ids, vertex_normals, face_triangles, face_uv_triangles, face_norm_ids, mtllibs = template_parts    
 
     rng = np.random.default_rng(seed)
-    random_weights = rng.normal(size=(num_variations, len(pca.components)))
-    random_weights *= np.sqrt(pca.explained_variance)
-    generated = pca.mean + random_weights @ pca.components
+    original_id = [int(rng.integers(len(pca.weights))) for _ in range(num_variations)]
+    texture_ids = [int(rng.integers(len(pca.apple_ids))) for _ in range(num_variations)]
+    generated = [
+        _keep_similar_to_original(pca, which=original_id[i], rng=rng)
+        for i in range(num_variations)
+    ]
+
+    output_paths = [
+        directory / f"{pca.apple_name}_var_{original_id[index-1]:0{width}d}_{texture_ids[index-1]:0{width}d}.obj"
+        for index in range(1, num_variations + 1)
+    ]
     temp_path = output_paths[0].with_name("temp.obj")
-    for output_path, flat_vertices in zip(output_paths, generated):
+    for output_path, flat_vertices, orig_id, texture_id in zip(output_paths, generated, original_id, texture_ids):
         # Set the vertex locs to be the generated ones and grab one of the textures at random
         texture_name = output_path.stem + ".jpg"
         write_obj(output_path=temp_path,
@@ -229,9 +251,6 @@ def generate_random_variations(
                   )
 
         # Copy the texture file over to the output directory
-        texture_id_indx = int(np.random.uniform(0, len(pca.apple_ids)))
-        texture_id = pca.apple_ids[texture_id_indx]
-
         input_texture_name = f"{pca.apple_name}_{texture_id:03d}_{pca.mesh_name}.jpg"
         texture_source = Path(input_path_texture).with_name(input_texture_name)
         texture_destination = output_path.with_name(texture_name)
