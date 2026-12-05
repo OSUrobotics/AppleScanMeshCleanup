@@ -1,0 +1,11 @@
+<!DOCTYPE FilterScript>
+<FilterScript>
+ <filter name="Laplacian Smooth (surface preserving)">
+  <Param name="selection" value="false" description="Update selection" type="RichBool" tooltip="Apply laplacian smooth on selected faces only"/>
+  <Param name="AngleDeg" value="0.5" description="Max Normal Dev (deg)" type="RichFloat" tooltip="maximum mean normal angle displacement (degrees) from old to new faces"/>
+  <Param name="iterations" value="1" description="Iterations" type="RichInt" tooltip="number of laplacian smooth iterations in every run"/>
+ </filter>
+ <filter name="Re-Compute Vertex Normals">
+  <Param name="weightMode" enum_cardinality="4" enum_val0="Simple Average" enum_val1="By Area" enum_val2="By Angle" enum_val3="As defined by N. Max" value="0" description="Weighting Mode:" type="RichEnum" tooltip=""/>
+ </filter>
+</FilterScript>
