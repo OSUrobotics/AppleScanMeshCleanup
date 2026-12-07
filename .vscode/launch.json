@@ -225,8 +225,7 @@
                 "BlenderRebaked_save",
                 "--dest-dir",
                 "BlenderRebaked",
-                "--dest-name",
-                "FullRes"
+                "--analyze-only"
             ]
         },
         {
@@ -293,6 +292,27 @@
                 "NormalizedTexture/Envy_001_FullRes.obj",
                 "--output-path",
                 "FixedTexture/Envy_001_FullRes.obj",
+            ]
+        },
+        {
+            "name": "Debug texture generation (one)",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "split_texture.py",
+            "console": "internalConsole",
+            "args": [
+                "--root-dir",
+                "/Users/cindygrimm/PycharmProjects/data/ScannedModels/ProsserEnvyApples",
+                "--texture_dir",
+                "PaddedTexture",
+                "--mesh",
+                "./DataCanonical/apple_fullres.obj",
+                "--output-dir",
+                "VariationTexture",
+                "--variations",
+                "3",
+                "--n-color-clusters",
+                "20"
             ]
         },
     ]

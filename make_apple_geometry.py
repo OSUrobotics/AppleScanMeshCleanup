@@ -308,8 +308,7 @@ def _create_apple_bottom(
 def _top_uv(
     point: tuple[float, float, float],
     center: tuple[float, float],
-    ring_radius: float,
-    b_flip: bool = False,
+    ring_radius: float
 ) -> tuple[float, float]:
     in_zero_to_one = np.hypot(point[0], point[2]) / ring_radius
     #in_zero_to_one = in_zero_to_one ** 2
@@ -320,11 +319,9 @@ def _top_uv(
     return u, v
 
 
-max_longitude = 0.0
-
 def _sigmoid(x: float) -> float:
-    # shift 0 to  1 to -6 to 6
-    x = (x - 0.5) * 12.0
+    # shift 0 to  1 to -3 to 3
+    x = (x - 0.5) * 6.0
     curve = 1.0 / (1.0 + np.exp(-x))
     return curve
 
@@ -335,30 +332,17 @@ def _middle_uv(
     bottom_y: float,
     top_y: float,
 ) -> tuple[float, float]:
-    # This is overly complicated, but longitude is 0 to 1 in one direction, height is 0 to 1 in the other
-    #. Probably would be better as x,y and rotate by 45 degrees to simplify the mapping
-    scl_padding = 0.5 - _UV_PADDING
+    
+    # Unsquish the height direction a bit using a sigmoid curve for better distribution
     height_zero_to_one = (top_y - point[1]) / (top_y - bottom_y)
     max_sigmoid = _sigmoid(1.0)
-    height_zero_to_one_sigmoid = _sigmoid(height_zero_to_one) / max_sigmoid
-    height = _UV_PADDING + scl_padding * height_zero_to_one_sigmoid
-    longitude = _UV_PADDING + scl_padding * (longitude)
-    u = 0.5 + (longitude - height)
-    v = 1.0 - _UV_PADDING - (longitude + height)
-    u = u - 0.5
-    v = v - 0.5
-    u, v = (v + 0.5, -u + 0.5)
-
-    global max_longitude
-    if longitude > max_longitude:
-        max_longitude = longitude
-        print(f"New max_longitude: {max_longitude}")
-    height_zero_to_one = (top_y - point[1]) / (top_y - bottom_y)
-    longitude_scaled = 1.0 - 2.0 * longitude
-    assert 0 <= height_zero_to_one <= 1, f"height_zero_to_one={height_zero_to_one}"
-    assert 0 <= longitude_scaled <= 2, f"longitude_scaled={longitude_scaled}"
-    x = _UV_PADDING + longitude_scaled * (1.0 - 2.0 * _UV_PADDING)
-    y = _UV_PADDING + height_zero_to_one * (1.0 - 2.0 * _UV_PADDING)
+    min_sigmoid = _sigmoid(0.0)
+    height_zero_to_one_sigmoid = (_sigmoid(height_zero_to_one) - min_sigmoid) / (max_sigmoid - min_sigmoid)
+    # Shifting the longitude so that theta = 0 aligns with the seam
+    assert 0 <= height_zero_to_one_sigmoid <= 1, f"height_zero_to_one={height_zero_to_one_sigmoid}"
+    assert 0 <= longitude <= 1, f"longitude={longitude}"
+    x = _UV_PADDING + longitude * (1.0 - 2.0 * _UV_PADDING)
+    y = _UV_PADDING + height_zero_to_one_sigmoid * (1.0 - 2.0 * _UV_PADDING)
     assert _UV_PADDING <= x <= 1.0 - _UV_PADDING and _UV_PADDING <= y <= 1.0 - _UV_PADDING, f"x={x}, y={y}"
     # Rotate 45 degrees and scale to fit in diamond
     diag_edge_length = math.sqrt(0.5**2 + 0.5**2)
@@ -387,7 +371,12 @@ def _bottom_uv(
 
 
 def _longitude(point: tuple[float, float, float]) -> float:
-    return (math.atan2(-point[2], point[0]) % (2 * math.pi)) / (2 * math.pi)
+    # Return theta in the range 0 to 1
+    # zero should go to zero
+    theta = math.atan2(point[2], point[0])
+    if theta < 0:
+        theta += 2 * math.pi
+    return theta / (2 * math.pi)
 
 
 def _write_texture_map(
@@ -583,6 +572,7 @@ def _write_obj_with_uv(
     top_fs = []
     bottom_fs = []
     middle_fs = []
+    side_seam_vertices = set(side_seam)
     seam_vertices = set(top_ring) | set(bottom_ring) | set(side_seam)
     vertex_uvs: dict[int, tuple[float, float]] = {}
     write_material_file(material_path, texture_path.name)
@@ -595,6 +585,7 @@ def _write_obj_with_uv(
         for face_index, face in enumerate(ms.triangles):
             is_top = top_faces[0] <= face_index < top_faces[1]
             is_bottom = bottom_faces[0] <= face_index < bottom_faces[1]
+            is_middle = False
             longitudes = [_longitude(ms.points[vertex]) for vertex in face]
             if is_top:
                 top_fs.append(face_index)
@@ -602,24 +593,34 @@ def _write_obj_with_uv(
                 bottom_fs.append(face_index)
             else:
                 middle_fs.append(face_index)
-            if not is_top and not is_bottom and max(longitudes) - min(longitudes) > 0.5:
-                longitudes = [
-                    longitude + 1.0 if longitude < 0.5 else longitude
-                    for longitude in longitudes
-                ]
+                is_middle = True
 
             face_uvs = []
-            for corner, vertex in enumerate(face):
+            b_on_seam = any(vertex in side_seam_vertices for vertex in face)
+            long_not_on_seam = 0.0
+            for v_id, vertex in enumerate(face):
                 point = ms.points[vertex]
                 if is_top:
                     uv = _top_uv(point, _CAP_CENTERS[0], top_radius)
                 elif is_bottom:
                     uv = _bottom_uv(point, ring_radius=bottom_radius, calyx_radius=calyx_radius)
                 else:
-                    uv = _middle_uv(point, longitudes[corner], bottom_y, top_y)
+                    # If this is a face that contains a seam vertex, figure out if longitude should
+                    #.  be zero or one depending on which side the face is on
+                    
+                    uv = _middle_uv(point, longitudes[v_id], bottom_y, top_y)
+                    if vertex not in side_seam_vertices:
+                        long_not_on_seam = longitudes[v_id]
                 face_uvs.append(uv)
                 if vertex not in seam_vertices:
                     vertex_uvs.setdefault(vertex, uv)
+            if b_on_seam and is_middle:
+                for indx in range(0, 3):
+                    if face[indx] in side_seam_vertices:
+                        if long_not_on_seam < 0.5:
+                            face_uvs[indx] = _middle_uv(ms.points[face[indx]], 0.0, bottom_y, top_y)
+                        else:
+                            face_uvs[indx] = _middle_uv(ms.points[face[indx]], 1.0, bottom_y, top_y)
 
             vt_indices = []
             for vertex, (u, v) in zip(face, face_uvs):
@@ -726,6 +727,10 @@ def _to_mesh(ms: _MeshAssembly) -> mm.Mesh:
 def _create_apple(n_samples: int, output_path: Path) -> mm.Mesh:
     ms, top_ring, bottom_ring, side_seam, left_faces, right_faces = _create_apple_body(n_samples)
     side_seam.reverse()
+    # Should be in x, y top to bottom, z = 0 order, theta = 0
+    for indx in range(0, len(side_seam), 5):
+        seam_indx = side_seam[indx]
+        print(f"{ms.points[seam_indx]}, {_longitude(ms.points[seam_indx])}")
 
     first_top_face, n_tris_top, top_vertex = _create_apple_top(ms, top_ring, int (n_samples * 1.5))
     first_bottom_face, n_tris_bottom, bottom_vertex = _create_apple_bottom(ms, bottom_ring)

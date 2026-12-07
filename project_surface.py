@@ -7,15 +7,16 @@ import warnings
 from pathlib import Path
 
 import numpy as np
-from PIL import Image
 from scipy.sparse import coo_matrix, diags
 from scipy.sparse.linalg import spsolve
 from scipy.spatial import cKDTree
 from scipy.spatial.transform import Rotation
-
+from base_color import cartesian_to_spherical
 from filename_fixing import _apple_name_base
 from obj_geometry import create_adjacency_structure, read_obj, read_texture
 from seam_topology import SeamTopology
+from PIL import Image
+from uv_texture import _UV_PADDING, _CAP_CENTERS, _CAP_RADIUS
 
 
 class SurfaceLocator:
@@ -68,3 +69,93 @@ class SurfaceLocator:
             distance[better] = edge_distance[better]
         closest = int(np.argmin(distance))
         return int(candidates[closest]), weights[closest], projected[closest]
+
+
+def project_all_pixels_to_surface(vertex_locs,
+                                  vertex_uvs,
+                                  face_vids,
+                                  face_uv_vids, 
+                                  image_size: int):
+    locator = SurfaceLocator(vertex_uvs, face_uv_vids)
+    # triangle points in 3D
+    triangles = vertex_locs[face_vids]
+
+    pts_to_try = ([np.array([0.5, 0.0]), 
+                   np.array([1.0, 0.5]), 
+                   np.array([0.995, 0.1]), 
+                   np.array([0.801, 0.1]), 
+                   np.array([0.745, 0.25])])
+    for pt in pts_to_try:
+        tri_id, weights, projected = locator.locate(pt)
+        point_corner = weights @ triangles[tri_id]
+        print(f"Point corner for {pt}: {point_corner} weights {weights}")
+
+    # Skip pixels that are not in the circles at the top or bottom or in the diamond in the middle
+    def in_valid_region(u, v):
+        for circ_center in _CAP_CENTERS:
+            if (u - circ_center[0]) ** 2 + (v - circ_center[1]) ** 2 <= 1.05 * _CAP_RADIUS ** 2:
+                return 1
+        
+        # Middle diamond
+        if abs(u - 0.5) + abs(v - 0.5) <= 0.51:
+            return 2
+        return 0
+
+    # Save polar coordinates ( Colatitude \(\theta \in [0, \pi]\) and longitude \(\phi \in [0, 2\pi]\) in radians.)
+    uv_map = np.zeros((image_size, image_size, 3))
+    for i in range(image_size):
+        for j in range(image_size):
+            u = i / (image_size - 1)
+            v = j / (image_size - 1)
+            region = in_valid_region(u, v)
+            uv_map[image_size - j - 1, i, 0] = 0
+            if region == 0:
+                continue
+            point = np.array([u, v])
+            tri_id, weights, projected = locator.locate(point)
+            # Reconstruct the 3D point on the sphere
+            point_3d = weights @ triangles[tri_id]
+            theta, phi = cartesian_to_spherical(*point_3d)
+            uv_map[image_size - j - 1, i, 0] = theta
+            uv_map[image_size - j - 1, i, 1] = phi
+    return uv_map
+
+
+def generate_uv_map(input_file: Path, image_size: int = 512):
+    """ Read in the mesh and generate the UV map in polar coordinates (theta, phi).
+    Write out the polar coordinates both using np write and as an image, mapping theta and phi to hue and saturation."""
+
+    mesh_parts = read_obj(input_file)
+    output_path = input_file.parent / (input_file.stem + "_uv_map")
+    vertex_loc, vertex_uv, vert_uv_ids, vertex_normals, face_triangles, face_uv_triangles, face_norm_ids, mtllibs = mesh_parts
+    uv_map = project_all_pixels_to_surface(vertex_loc,
+                                           vertex_uv,
+                                           face_triangles,
+                                           face_uv_triangles,
+                                           image_size=image_size)
+    np.save(output_path.with_suffix(".npy"), uv_map)
+
+    # Save as an image mapping theta and phi to hue and saturation using the PIL library
+    hsv_image = np.zeros((image_size, image_size, 3))
+    hsv_image[..., 0] = uv_map[..., 0] / (2 * np.pi)  # Hue from theta
+    hsv_image[..., 1] = uv_map[..., 1] / np.pi        # Saturation from phi
+    hsv_image[..., 2] = 1.0                           # Value
+    rgb_image = (np.array(Image.fromarray((hsv_image * 255).astype(np.uint8), mode="HSV").convert("RGB")) / 255.0)
+    # Flip in x
+    #rgb_image = np.flip(rgb_image, axis=1)
+    Image.fromarray((rgb_image * 255).astype(np.uint8)).save(output_path.with_suffix(".png"))
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--root-dir", default=Path("./"), type=Path)
+    parser.add_argument("--input-path", default=Path("DataCanonical/apple_fullres.obj"), type=Path)
+    parser.add_argument("--image-size", default=512, type=int)
+    args = parser.parse_args()
+
+    generate_uv_map(args.root_dir / args.input_path, image_size=args.image_size)
+
+
+if __name__ == "__main__":
+    main()
+
