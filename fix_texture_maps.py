@@ -589,6 +589,176 @@ def expand_texture_map(input_path: Path, output_path: Path, seam_path: Path) -> 
     return output_path
 
 
+def light_weight_pad(image: np.ndarray, n_pixels: int) -> np.ndarray:
+    """ Copy the diamond side to the other side, copy the cap rings to the other side
+    of the diamond, and do the reverse. Assumes theta is linearly sampled along the vertical
+    side of the diamond and the cap disks are sampled uniformly in theta."""
+
+    height, width = image.shape[:2]
+    def put_pixel(img: np.ndarray, x: int, y: int, color: tuple[int, int, int]):
+        if 0 <= x < img.shape[1] and 0 <= y < img.shape[0]:
+            img[height - y - 1, x, :] = color
+
+    def get_pixel(img: np.ndarray, x: int, y: int) -> tuple[int, int, int] | None:
+        if 0 <= x < img.shape[1] and 0 <= y < img.shape[0]:
+            col = img[height - y - 1, x, :]
+            return (col[0], col[1], col[2])
+        return (0, 0, 0)
+
+    # convert image to numpy array for easier manipulation
+    img = np.array(image)
+
+    diamond_corners = np.array(
+        [[0.5, _UV_PADDING], [1.0 - _UV_PADDING, 0.5], [0.5, 1.0 - _UV_PADDING], [_UV_PADDING, 0.5]],
+        dtype=np.float64,
+    )
+    diamond_edge_centers = []
+    diamond_edge_vecs = []
+    diamond_edge_norms = []
+    top_edge = 0
+    side_edge1 = 1
+    bottom_edge = 2
+    side_edge2 = 3
+    for i in range(4):
+        edge_vec = diamond_corners[(i + 1) % 4] - diamond_corners[i]
+        edge_vec = edge_vec / np.linalg.norm(edge_vec)
+        edge_center = (diamond_corners[i] + diamond_corners[(i + 1) % 4]) * 0.5
+        diamond_edge_centers.append(edge_center)
+        diamond_edge_vecs.append(edge_vec)
+        diamond_edge_norms.append(np.array([edge_vec[1], -edge_vec[0]]))
+
+    edge_len = np.linalg.norm(diamond_corners[1] - diamond_corners[0])  
+
+    edge_coords = [[], [], [], []]
+    d_along = [[], [], [], []]
+    d_out = [[], [], [], []]
+    circle_coords = [[], []]
+    circle_thetas = [[], []]
+    circle_radii = [[], []]
+
+    cols = [(255, 0, 0), (0, 255, 0), (0, 0, 255), (255, 255, 0)]
+    offset = n_pixels / width
+    pix_width = 1.0 / width
+    for x in range(0, width-1):
+        x_back = x / width
+        for y in range(0, height-1):
+            y_back = y / height
+            for i, corner in enumerate(diamond_corners):
+                d_along_val = (np.linalg.norm(np.array([x_back, y_back]) - diamond_corners[i])) / edge_len
+                if d_along_val < 0.25:
+                    d_out_val = np.dot(np.array([x_back, y_back]) - diamond_corners[i], diamond_edge_norms[i])
+                elif d_along_val > 0.75:
+                    d_out_val = np.dot(np.array([x_back, y_back]) - diamond_corners[((i + 1) % 4)], diamond_edge_norms[i])
+                else:
+                    d_out_val = np.dot(np.array([x_back, y_back]) - diamond_edge_centers[i], diamond_edge_norms[i])
+                if 0 < d_out_val < offset:
+                    d_along[i].append(d_along_val)
+                    d_out[i].append(d_out_val)
+                    edge_coords[i].append((x, y))
+                    #put_pixel(img, x, y, cols[i])
+
+            col = (0, 255, 0)
+            for i, circle in enumerate(_CAP_CENTERS):
+                dx = x_back - circle[0]
+                dy = y_back - circle[1]
+                radius = np.sqrt(dx**2 + dy**2)
+                if _CAP_RADIUS - pix_width / 2.0 < radius < _CAP_RADIUS + offset + pix_width / 2.0:
+                    circle_coords[i].append((x, y))
+                    theta = np.arctan2(dy, dx)
+                    if theta < 0.0:
+                        theta += 2 * np.pi
+                    circle_thetas[i].append(theta)
+                    circle_radii[i].append(radius)
+
+                    #put_pixel(img, x, y, col)
+                col = (255, 0, 0)
+
+    for i in range(4):
+        d_along_as_np = np.array(d_along[i])
+        d_along_min = np.min(d_along_as_np)
+        d_along_max = np.max(d_along_as_np)
+        print(f"Edge {i}: d_along_min = {d_along_min}, d_along_max = {d_along_max}")
+
+    # Copy the side seam by finding the closest pixel to d along, d offset (but inwards)        
+    for pix, d_along_val, d_out_val in zip(edge_coords[side_edge1], d_along[side_edge1], d_out[side_edge1]):
+        x, y = pix
+        col = (int(d_along_val * 255), int(d_along_val * 255), int(d_along_val * 255))
+        pt_along_edge = d_along_val * diamond_corners[side_edge2] + (1.0 - d_along_val) * diamond_corners[(side_edge2 + 1) % 4]
+        pt_other_edge = pt_along_edge - diamond_edge_norms[side_edge2] * d_out_val
+        x_in = int(width * pt_other_edge[0])
+        y_in = int(height * pt_other_edge[1])
+        put_pixel(img, x, y, get_pixel(img, x_in, y_in))
+
+    for pix, d_along_val, d_out_val in zip(edge_coords[side_edge2], d_along[side_edge2], d_out[side_edge2]):
+        x, y = pix
+        col = (int(d_along_val * 255), int(d_along_val * 255), int(d_along_val * 255))
+        pt_along_edge = d_along_val * diamond_corners[side_edge1] + (1.0 - d_along_val) * diamond_corners[(side_edge1 + 1) % 4]
+        pt_other_edge = pt_along_edge - diamond_edge_norms[side_edge1] * d_out_val
+        x_in = int(width * pt_other_edge[0])
+        y_in = int(height * pt_other_edge[1])
+        put_pixel(img, x, y, get_pixel(img, x_in, y_in))
+
+    for pix, d_along_val, d_out_val in zip(edge_coords[top_edge], d_along[top_edge], d_out[top_edge]):
+        # Copy from circle
+        x, y = pix
+        col = (int(d_along_val * 255), int(d_along_val * 255), int(d_along_val * 255))
+        theta = d_along_val * 2 * np.pi
+        radius = _CAP_RADIUS - d_out_val
+        x_in = int(width * (_CAP_CENTERS[0][0] + radius * np.cos(theta)))
+        y_in = int(height * (_CAP_CENTERS[0][1] + radius * np.sin(theta)))
+        put_pixel(img, x, y, get_pixel(img, x_in, y_in))
+        #put_pixel(img, x, y, col)
+
+    for pix, d_along_val, d_out_val in zip(edge_coords[bottom_edge], d_along[bottom_edge], d_out[bottom_edge]):
+        # Copy from circle
+        x, y = pix
+        col = (int(d_along_val * 255), int(d_along_val * 255), int(d_along_val * 255))
+        theta = (1.0 - d_along_val)  * 2 * np.pi
+        radius = _CAP_RADIUS - d_out_val
+        x_in = int(width * (_CAP_CENTERS[1][0] + radius * np.cos(theta)))
+        y_in = int(height * (_CAP_CENTERS[1][1] + radius * np.sin(theta)))
+        put_pixel(img, x, y, get_pixel(img, x_in, y_in))
+
+    for pix, theta, radius in zip(circle_coords[0], circle_thetas[0], circle_radii[0]):
+        x, y = pix
+        col = (int(theta * 255), int(theta * 255), int(theta * 255))
+        d_along = 1.0 - theta / (2 * np.pi) 
+        assert 0.0 <= d_along <= 1.0, "d_along out of range"
+        d_out = radius - _CAP_RADIUS
+        #assert 0 <= radius <= offset, "radius out of range"
+        pt_along_edge = d_along * diamond_corners[top_edge] + (1.0 - d_along) * diamond_corners[(top_edge + 1) % 4]
+        pt_other_edge = pt_along_edge - diamond_edge_norms[top_edge] * d_out
+        x_in = int(width * pt_other_edge[0])
+        y_in = int(height * pt_other_edge[1])
+        put_pixel(img, x, y, get_pixel(img, x_in, y_in))
+
+    for pix, theta, radius in zip(circle_coords[1], circle_thetas[1], circle_radii[1]):
+        x, y = pix
+        col = (int(theta * 255), int(theta * 255), int(theta * 255))
+        d_along = theta / (2 * np.pi) 
+        assert 0.0 <= d_along <= 1.0, "d_along out of range"
+        d_out = radius - _CAP_RADIUS
+        #assert 0 <= radius <= offset, "radius out of range"
+        pt_along_edge = d_along * diamond_corners[bottom_edge] + (1.0 - d_along) * diamond_corners[(bottom_edge + 1) % 4]
+        pt_other_edge = pt_along_edge - diamond_edge_norms[bottom_edge] * d_out
+        x_in = int(width * pt_other_edge[0])
+        y_in = int(height * pt_other_edge[1])
+        put_pixel(img, x, y, get_pixel(img, x_in, y_in))
+
+    # Convert image back to PIL Image
+    return img
+
+def test_lightweight_pad(input_file: Path) -> None:
+    """ Test the lightweight padding on the image in apple_fullres, append _pad to the end of the filename """
+    # output file is the input file with "_pad" appended before the suffix
+    image = np.array(Image.open(input_file))
+    output_file = input_file.with_name(input_file.stem + "_pad" + input_file.suffix)
+    padded_image = light_weight_pad(image, 2)
+
+    # Write the padded image to the output file
+    Image.fromarray(padded_image).save(output_file)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root-dir", default=Path("/Users/cindygrimm/PycharmProjects/data/ScannedModels/ProsserEnvyApples"), type=Path)
@@ -596,7 +766,8 @@ def main() -> None:
     parser.add_argument("--output-path", default=Path("FixedTexture/Envy_022_FullRes.obj"), type=Path)
     args = parser.parse_args()
     seam_path = args.root_dir / "NormalizedTexture" 
-    expand_texture_map(args.root_dir / args.input_path, args.root_dir / args.output_path, seam_path=seam_path)
+    # expand_texture_map(args.root_dir / args.input_path, args.root_dir / args.output_path, seam_path=seam_path)
+    test_lightweight_pad(Path("./DataCanonical/apple_fullres_256_uv_map.png"))
 
 
 if __name__ == "__main__":

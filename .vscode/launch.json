@@ -196,6 +196,21 @@
             ]
         },
         {
+            "name": "Debug base coat pca (all)",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "main.py",
+            "console": "internalConsole",
+            "args": [
+                "--root-dir",
+                "/Users/cindygrimm/PycharmProjects/data/ScannedModels/ProsserEnvyApples",
+                "--operation",
+                "base_coat_kmeans",
+                "--ncenters",
+                "30",
+            ]
+        },
+        {
             "name": "Debug check topology (all)",
             "type": "debugpy",
             "request": "launch",

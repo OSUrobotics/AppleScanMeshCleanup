@@ -42,6 +42,7 @@ from fix_texture_maps import expand_texture_map
 
 from remove_calyx import cutout_calyx_and_save
 from remove_calyx_and_patch import remove_calyx_and_save
+from base_color import kmeans_base_coat
 
 
 SCRIPT_DIR = Path(__file__).resolve().parent
@@ -56,7 +57,7 @@ MLX_SCRIPTS = {
 
 def parse_args():
     parser = argparse.ArgumentParser(
-        description="Clean up, downsample, voxelize, parameterize, parameterize fullres, bake textures, normalize UV textures, remove calyx, or align with canonical."
+        description="Clean up, downsample, voxelize, parameterize, parameterize fullres, bake textures, normalize UV textures, remove calyx, align with canonical, or compute base coat using k-means."
     )
     parser.add_argument(
         "--root-dir",
@@ -66,7 +67,7 @@ def parse_args():
     parser.add_argument(
         "--operation",
         required=True,
-        choices=(*MLX_SCRIPTS, "rename", "parameterize", "parameterize_fullres", "normalize_uv_projection", "bake_textures", "align_meshes", "downsample", "cutout_calyx", "remove_calyx", "check_topology", "pad_texture_map"),
+        choices=(*MLX_SCRIPTS, "rename", "parameterize", "parameterize_fullres", "normalize_uv_projection", "bake_textures", "align_meshes", "downsample", "cutout_calyx", "remove_calyx", "check_topology", "pad_texture_map", "base_coat_kmeans"),
         help="Operation to run; selects the input/output directories.",
     )
     parser.add_argument(
@@ -125,6 +126,10 @@ def parse_args():
     parser.add_argument(
         "--canonical", type=str, default="fullres",
         help="Canonical mesh to align to (default: fullres).",
+    )
+    parser.add_argument(
+        "--ncenters", type=int, default=30,
+        help="Number of centers for k-means clustering (default: 30).",
     )
     return parser.parse_args()
 
@@ -275,6 +280,17 @@ def main():
         process_file = partial(
             align_meshes,
             canonical_path=canonical_path
+        )
+    elif args.operation == "base_coat_kmeans":
+        input_dir = root_dir / "PaddedTexture"
+        output_dir = root_dir / "TextureBase"
+
+        canonical_path = Path("./DataCanonical") / f"apple_fullres.obj"
+        process_file = partial(
+            kmeans_base_coat,
+            canonical_path=canonical_path,
+            n_clusters=args.ncenters,
+            image_res=128
         )
     elif args.operation == "rename":
         input_dir = root_dir / args.source_dir

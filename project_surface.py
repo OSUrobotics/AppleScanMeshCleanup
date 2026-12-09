@@ -126,14 +126,15 @@ def generate_uv_map(input_file: Path, image_size: int = 512):
     Write out the polar coordinates both using np write and as an image, mapping theta and phi to hue and saturation."""
 
     mesh_parts = read_obj(input_file)
-    output_path = input_file.parent / (input_file.stem + "_uv_map")
+    output_path = input_file.parent / (input_file.stem + f"_{image_size}_uv_map")
     vertex_loc, vertex_uv, vert_uv_ids, vertex_normals, face_triangles, face_uv_triangles, face_norm_ids, mtllibs = mesh_parts
     uv_map = project_all_pixels_to_surface(vertex_loc,
                                            vertex_uv,
                                            face_triangles,
                                            face_uv_triangles,
                                            image_size=image_size)
-    np.save(output_path.with_suffix(".npy"), uv_map)
+    # Write the image out as a float16 numpy array
+    np.save(output_path.with_suffix(".npy"), uv_map.astype(np.float16))
 
     # Save as an image mapping theta and phi to hue and saturation using the PIL library
     hsv_image = np.zeros((image_size, image_size, 3))
@@ -150,10 +151,13 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root-dir", default=Path("./"), type=Path)
     parser.add_argument("--input-path", default=Path("DataCanonical/apple_fullres.obj"), type=Path)
-    parser.add_argument("--image-size", default=512, type=int)
+    parser.add_argument("--image-size", default=128, type=int)
     args = parser.parse_args()
 
-    generate_uv_map(args.root_dir / args.input_path, image_size=args.image_size)
+    image_size = args.image_size
+    while image_size <= 4096:
+        generate_uv_map(args.root_dir / args.input_path, image_size=image_size)
+        image_size *= 2
 
 
 if __name__ == "__main__":
