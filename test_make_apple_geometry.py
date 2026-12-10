@@ -52,10 +52,10 @@ class AppleGeometryUVTests(unittest.TestCase):
                 calyx_radius = math.hypot(*assembly.points[assembly.calyx_ring[0]][::2])
                 center = np.asarray(geometry._BOTTOM_UV_CENTER)
                 for radius, expected in (
-                    (0, 0), (calyx_radius / 2, geometry._UV_CALYX_RADIUS / 2),
-                    (calyx_radius, geometry._UV_CALYX_RADIUS),
+                    (0, 0), (calyx_radius / 2, geometry.texture_map_labels.calyx_radii / 2),
+                    (calyx_radius, geometry.texture_map_labels.calyx_radii),
                     ((calyx_radius + outer_radius) / 2,
-                     (geometry._UV_CALYX_RADIUS + geometry._UV_RADIUS) / 2),
+                     (geometry.texture_map_labels.calyx_radii + geometry._UV_RADIUS) / 2),
                     (outer_radius, geometry._UV_RADIUS),
                 ):
                     uv = geometry._bottom_uv((radius, 0, 0), outer_radius, calyx_radius)
@@ -95,7 +95,7 @@ class AppleGeometryUVTests(unittest.TestCase):
             ]
             self.assertTrue(matching_uvs)
             for uv in matching_uvs:
-                self.assertAlmostEqual(np.linalg.norm(uv - center), geometry._UV_CALYX_RADIUS, places=8)
+                self.assertAlmostEqual(np.linalg.norm(uv - center), geometry.texture_map_labels.calyx_radii, places=8)
                 np.testing.assert_allclose(uv, copies[0], atol=1e-8)
         boundary_uvs = np.asarray(topology["boundary_paths"][1]["uv_coords"])
         np.testing.assert_allclose(np.linalg.norm(boundary_uvs - center, axis=1), geometry._UV_RADIUS)

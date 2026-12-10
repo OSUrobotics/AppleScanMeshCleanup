@@ -482,7 +482,7 @@ class TextureExpansionTests(unittest.TestCase):
         np.testing.assert_allclose([positions[v] for v in self.seam], seam_uvs)
         np.testing.assert_allclose(
             [np.linalg.norm(positions[v] - center) for v in outer],
-            fixing._CAP_RADIUS * 1.2,
+            fixing.texture_map_labels.circle_radii * 1.2,
         )
 
     def test_line_projection_splits_and_offsets_the_closed_ring(self):

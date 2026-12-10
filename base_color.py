@@ -33,7 +33,7 @@ import warnings
 from PIL import Image, ImageFilter
 from filename_fixing import write_material_file
 from obj_geometry import read_obj, read_texture, write_obj
-from uv_texture import _CAP_CENTERS, _CAP_RADIUS
+from uv_texture import texture_map_labels.circle_centers, texture_map_labels.circle_radii
 from fix_texture_maps import light_weight_pad   
 
 
@@ -107,8 +107,8 @@ def _sphere_map(canonical_path: Path, size: int | None = None):
     return longitude, colatitude, valid
 
 
-def _cluster_path(input_path: Path, output_path: Path) -> Path:
-    return output_path / f"{input_path.stem}_base_clusters.npz"
+def _cluster_path(input_path: Path) -> Path:
+    return input_path.parent.parent / "TextureBase" / f"{input_path.stem}_base_clusters.npz"
 
 
 class BaseClusters(NamedTuple):
@@ -307,7 +307,6 @@ def kmeans_base_coat(input_path: Path, output_path: Path, canonical_path: Path, 
     longitude, colatitude = cartesian_to_spherical(*(centers[:, :3] / lengths[:, None]).T)
     label_map = np.full(valid.shape, -1, dtype=np.int32)
     label_map[valid] = labels
-    output_path.mkdir(parents=True, exist_ok=True)
     clusters = BaseClusters(positions=np.column_stack((colatitude, longitude)),
                             colors=centers[:, 3:], labels=label_map,
                             position_std=deviations[:, :3], color_std=deviations[:, 3:])
@@ -315,6 +314,7 @@ def kmeans_base_coat(input_path: Path, output_path: Path, canonical_path: Path, 
     clusters_optimized = _optimize_clusters(base_origin=clusters,
                                             image_match=pixels,
                                             canonical_path=canonical_path)
+                                            
     clusters_optimized.write(_cluster_path(input_path, output_path))
 
 
@@ -376,7 +376,7 @@ def create_base_coat_image(input_path: Path, output_path: Path, canonical_path: 
     if rng is None:
         rng = np.random.default_rng()
     longitude, colatitude, valid = _sphere_map(canonical_path, image_size)
-    clusters = BaseClusters.read(_cluster_path(input_path, output_path))
+    clusters = BaseClusters.read(_cluster_path(input_path))
     colors = clusters.colors.copy()
     labels = clusters.labels
     if noise_pos or noise_color:
@@ -504,17 +504,24 @@ def create_detail_image(image: np.ndarray, base_image: np.ndarray) -> np.ndarray
     return np.subtract(image, _resize_float(base_image, image.shape[1::-1]), dtype=np.float32)
 
 
-def create_detail_pyramid(input_image: np.ndarray, image_size_start: int,
-                          output_prefix: Path | None = None) -> list[np.ndarray]:
+def create_detail_pyramid(input_image: np.ndarray, 
+                          image_size_lowest_res: int,
+                          image_size_highest_res: int,
+                          output_path: Path | None = None) -> list[np.ndarray]:
     """Return signed residuals and optionally save their source-image levels."""
-    if input_image.ndim != 3 or input_image.shape[2] != 3 or min(input_image.shape[:2]) < image_size_start:
-        raise ValueError("Input must be an RGB image at least as large as the base coat.")
+    if input_image.ndim != 3 or input_image.shape[2] != 3 or min(input_image.shape[:2]) < image_size_highest_res:
+        raise ValueError("Input must be an RGB image at least as large as the final image size.")
     levels = [input_image.astype(np.float32)]
-    while levels[-1].shape[:2] != (image_size_start, image_size_start):
+    # Downsample original image, until it's the size of the base coat-to-be
+    while levels[-1].shape[:2] != (image_size_lowest_res, image_size_lowest_res):
         height, width = levels[-1].shape[:2]
-        size = (max(image_size_start, (width + 1) // 2),
-                max(image_size_start, (height + 1) // 2))
-        levels.append(_resize_float(levels[-1], size))
+        size = (max(image_size_lowest_res, (width + 1) // 2),
+                max(image_size_lowest_res, (height + 1) // 2))
+        if size[0] > image_size_highest_res:
+            levels[0] = _resize_float(levels[-1], size)
+        else:
+            levels.append(_resize_float(levels[-1], size))
+            light_weight_pad(levels[-1], 2)
     # High-pass filter the lowest level image to start the detail image process
     img = Image.fromarray(np.rint(np.clip(levels[-1], 0, 255)).astype(np.uint8))
     low_pass = img.filter(ImageFilter.GaussianBlur(radius=5))
@@ -522,21 +529,22 @@ def create_detail_pyramid(input_image: np.ndarray, image_size_start: int,
     details = [create_detail_image(levels[-1], low_pass_img)]
     details.extend(create_detail_image(levels[index], levels[index + 1])
                    for index in range(len(levels) - 2, -1, -1))
-    if output_prefix is not None:
+    if output_path is not None:
         for index, image in enumerate(reversed(levels)):
             image_pixels = np.rint(np.clip(image, 0, 255)).astype(np.uint8)
-            image_path = output_prefix.with_name(f"{output_prefix.name}_pyramid_{index}.png")
+            image_path = output_path.with_name(f"{output_path.name}_pyramid_{index}.png")
             Image.fromarray(image_pixels).save(image_path)
         image_pixels = np.rint(np.clip(low_pass_img, 0, 255)).astype(np.uint8)
-        image_path = output_prefix.with_name(f"{output_prefix.name}_pyramid_low_pass.png")
+        image_path = output_path.with_name(f"{output_path.name}_pyramid_low_pass.png")
         Image.fromarray(image_pixels).save(image_path)
     return details
 
 
-def create_variation(input_path: Path, output_path: Path, image_size_start: int = 512,
-                     image_size_final: int = -1, noise_pos: float = 0.0,
+def create_variation(input_path: Path, output_path: Path, image_size_start: int = 128,
+                     image_size_final: int = 2048, noise_pos: float = 0.0,
                      noise_color: float = 0.0, noise_detail: float = 0.0,
-                     canonical_path: Path = Path("./DataCanonical/apple_fullres.obj")):
+                     canonical_path: Path = Path("./DataCanonical/apple_fullres.obj"),
+                     b_write_debug_images: bool = False):
     """Reconstruct a texture using perturbed cluster centers and signed details.
 
     An image_size_final of -1 preserves the original texture dimensions.
@@ -550,22 +558,30 @@ def create_variation(input_path: Path, output_path: Path, image_size_start: int 
             or (image_size_final != -1 and image_size_final < image_size_start)):
         raise ValueError("image_size_final must be -1 or at least image_size_start.")
 
-    material = read_obj(input_path)[-1]
-    texture = read_texture(input_path.parent / material)
-    with Image.open(texture) as image:
+    with Image.open(input_path) as image:
         image = image.convert("RGB")
         if image_size_final != -1:
             image = image.resize((image_size_final, image_size_final), Image.Resampling.LANCZOS)
         input_image = np.asarray(image)
-    base_coat = create_base_coat_image(input_path, output_path, canonical_path, image_size_start)
-    detail_pyramid = create_detail_pyramid(input_image, image_size_start,
-                                           output_path / input_path.stem)
+    if b_write_debug_images:
+        debug_image_path = output_path.with_name(f"{output_path.name}_input.png")
+        Image.fromarray(input_image).save(debug_image_path)
+    if b_write_debug_images:
+        debug_image_path = output_path.parent / "TextureBase" / f"{output_path.name}.png"
+    else:
+        debug_image_path = None
+    
+    detail_pyramid = create_detail_pyramid(input_image=input_image, 
+                                           image_size_lowest_res=image_size_start,
+                                           image_size_highest_res=image_size_final,
+                                           output_path=debug_image_path)
     rng = np.random.default_rng()
-    base_clusters = BaseClusters.read(_cluster_path(input_path, output_path))
+    base_clusters = BaseClusters.read(_cluster_path(input_path))
     if noise_pos or noise_color:
         final_image = create_base_coat_image(input_path, output_path, canonical_path, image_size_start,
                                              noise_pos, noise_color, rng).astype(np.float32)
     else:
+        base_coat = create_base_coat_image(input_path, output_path, canonical_path, image_size_start)
         final_image = base_coat.astype(np.float32)
     for level, detail in enumerate(detail_pyramid):
         scale = max(abs(float(detail.min())), abs(float(detail.max())))
@@ -573,7 +589,8 @@ def create_variation(input_path: Path, output_path: Path, image_size_start: int 
             scale = 1.0
         scale = scale / 2.0
         detail_image = np.rint(np.clip(detail * (127.0 / scale) + 128.0, 0, 255)).astype(np.uint8)
-        Image.fromarray(detail_image).save(output_path / f"{input_path.stem}_detail_{level}.png")
+        if b_write_debug_images:
+            Image.fromarray(detail_image).save(output_path / f"{input_path.stem}_detail_{level}.png")
         if final_image.shape != detail.shape:
             final_image = _upsample_image(final_image, detail.shape[1::-1], canonical_path=canonical_path, base_clusters=base_clusters)
         if noise_detail:
@@ -585,9 +602,8 @@ def create_variation(input_path: Path, output_path: Path, image_size_start: int 
         else:
             final_image += detail
     final_image = np.rint(np.clip(final_image, 0, 255)).astype(np.uint8)
-    final_image_path = output_path / f"{input_path.stem}_variation.jpg"
-    Image.fromarray(final_image).save(final_image_path, quality=95, subsampling=0)
-    return final_image_path
+    Image.fromarray(final_image).save(output_path, quality=95, subsampling=0)
+    return final_image
 
 
 def main() -> None:
@@ -605,15 +621,16 @@ def main() -> None:
     parser.add_argument("--noise-detail", default=0.3, type=float, help="Detail noise as a fraction of each level's standard deviation.")
     args = parser.parse_args()
 
-    kmeans_base_coat(input_path=args.root_dir / args.input_path, 
-                     output_path=args.root_dir / args.output_path, 
-                     canonical_path=args.input_canonical, 
-                     n_clusters=args.n_colors,
-                     image_res=args.image_size)
+    #kmeans_base_coat(input_path=args.root_dir / args.input_path, 
+    #                 output_path=args.root_dir / args.output_path, 
+    #                 canonical_path=args.input_canonical, 
+    #                 n_clusters=args.n_colors,
+    #                 image_res=args.image_size)
     create_base_coat(input_path=args.root_dir / args.input_path, 
                      output_path=args.root_dir / args.output_path, 
                      canonical_path=args.input_canonical, 
-                     image_size=args.image_size)
+                     image_size=args.image_size,
+                     b_write_debug_images=False)
 
     create_variation(input_path=args.root_dir / args.input_path, 
                      output_path=args.root_dir / args.output_path, 

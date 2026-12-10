@@ -28,7 +28,7 @@ from obj_geometry import (
 )
 from seam_topology import SeamTopology
 from normalize_uv_projection import _warp_texture_face
-from uv_texture import _CAP_RADIUS, _CAP_CENTERS, _UV_PADDING
+from uv_texture import texture_map_labels.circle_radii, _CAP_CENTERS, _UV_PADDING
 
 
 _RINGS = 10
@@ -303,7 +303,7 @@ def _circle_patch(vertices, face_triangles, faces, seam, outer, seam_uvs, center
     face_ids = sorted(faces)
     face_nodes = [[int(v) for v in face_triangles[face]] for face in face_ids]
     fixed = dict(zip(seam, seam_uvs))
-    outer_locs = np.asarray(compute_edge_locs_circle(vertices, outer, _CAP_RADIUS * 1.1)) + center
+    outer_locs = np.asarray(compute_edge_locs_circle(vertices, outer, texture_map_labels.circle_radii * 1.1)) + center
     fixed.update(zip(outer, outer_locs))
     projected = _solve_patch(face_nodes, fixed)
     return face_ids, np.asarray([[projected[node] for node in face] for face in face_nodes])
@@ -639,39 +639,71 @@ def light_weight_pad(image: np.ndarray, n_pixels: int) -> np.ndarray:
     cols = [(255, 0, 0), (0, 255, 0), (0, 0, 255), (255, 255, 0)]
     offset = n_pixels / width
     pix_width = 1.0 / width
-    for x in range(0, width-1):
+    # get a mask of all pixels inside the circles or the diamond
+    mask = np.zeros((height, width), dtype=bool)
+    # Create an numpy of the size of the image with x,y coordinates of each pixel
+    xv, yv = np.meshgrid(np.arange(width), np.arange(height))
+    xv = xv / width
+    yv = yv / height
+    # All pixels within 
+    inside_top_circle = (xv - _CAP_CENTERS[0][0])**2 + (yv - _CAP_CENTERS[0][1])**2 < texture_map_labels.circle_radii**2 - pix_width
+    inside_bottom_circle = (xv - _CAP_CENTERS[1][0])**2 + (yv - _CAP_CENTERS[1][1])**2 < texture_map_labels.circle_radii**2 - pix_width
+    outside_top_circle = (xv - _CAP_CENTERS[0][0])**2 + (yv - _CAP_CENTERS[0][1])**2 >= texture_map_labels.circle_radii**2 + offset + pix_width
+    outside_bottom_circle = (xv - _CAP_CENTERS[1][0])**2 + (yv - _CAP_CENTERS[1][1])**2 >= texture_map_labels.circle_radii**2 + offset + pix_width
+    # Rotate the diamond back and scale and check within 0 to 1
+    xv_shift = (xv - 0.5)
+    yv_shift = (yv - 0.5)
+    xv_rot = xv_shift * np.cos(np.pi / 4) - yv_shift * np.sin(np.pi / 4)
+    yv_rot = xv_shift * np.sin(np.pi / 4) + yv_shift * np.cos(np.pi / 4)
+
+    diag_edge_length = np.sqrt(0.5**2 + 0.5**2) * 0.5
+    inside_diamond = np.abs(xv_rot) < diag_edge_length - offset - pix_width
+    inside_diamond &= np.abs(yv_rot) < diag_edge_length - offset - pix_width
+    outside_diamond = np.abs(xv_rot) >= diag_edge_length + offset + pix_width
+    outside_diamond |= np.abs(yv_rot) >= diag_edge_length + offset + pix_width
+    outside = outside_top_circle & outside_bottom_circle & outside_diamond
+    mask = inside_top_circle | inside_bottom_circle | inside_diamond | outside
+    # Get the i, j indices of the pixels that are outside the mask
+    outside_indices = np.argwhere(~mask)
+
+    print(f"Skipping pixels inside the mask {np.count_nonzero(mask)} out of {height*width}")
+    #img_mask = np.zeros((height, width, 3), dtype=np.uint8)
+    for idx in range(outside_indices.shape[0]):
+        x, y = outside_indices[idx]
         x_back = x / width
-        for y in range(0, height-1):
-            y_back = y / height
-            for i, corner in enumerate(diamond_corners):
-                d_along_val = (np.linalg.norm(np.array([x_back, y_back]) - diamond_corners[i])) / edge_len
-                if d_along_val < 0.25:
-                    d_out_val = np.dot(np.array([x_back, y_back]) - diamond_corners[i], diamond_edge_norms[i])
-                elif d_along_val > 0.75:
-                    d_out_val = np.dot(np.array([x_back, y_back]) - diamond_corners[((i + 1) % 4)], diamond_edge_norms[i])
-                else:
-                    d_out_val = np.dot(np.array([x_back, y_back]) - diamond_edge_centers[i], diamond_edge_norms[i])
-                if 0 < d_out_val < offset:
-                    d_along[i].append(d_along_val)
-                    d_out[i].append(d_out_val)
-                    edge_coords[i].append((x, y))
-                    #put_pixel(img, x, y, cols[i])
+        y_back = y / height
+        #put_pixel(img_mask, x, y, (0, 128, 0))
+        for i, corner in enumerate(diamond_corners):
+            d_along_val = (np.linalg.norm(np.array([x_back, y_back]) - diamond_corners[i])) / edge_len
+            if d_along_val < 0.25:
+                d_out_val = np.dot(np.array([x_back, y_back]) - diamond_corners[i], diamond_edge_norms[i])
+            elif d_along_val > 0.75:
+                d_out_val = np.dot(np.array([x_back, y_back]) - diamond_corners[((i + 1) % 4)], diamond_edge_norms[i])
+            else:
+                d_out_val = np.dot(np.array([x_back, y_back]) - diamond_edge_centers[i], diamond_edge_norms[i])
+            if 0 < d_out_val < offset:
+                d_along[i].append(d_along_val)
+                d_out[i].append(d_out_val)
+                edge_coords[i].append((x, y))
+                #put_pixel(img, x, y, cols[i])
 
-            col = (0, 255, 0)
-            for i, circle in enumerate(_CAP_CENTERS):
-                dx = x_back - circle[0]
-                dy = y_back - circle[1]
-                radius = np.sqrt(dx**2 + dy**2)
-                if _CAP_RADIUS - pix_width / 2.0 < radius < _CAP_RADIUS + offset + pix_width / 2.0:
-                    circle_coords[i].append((x, y))
-                    theta = np.arctan2(dy, dx)
-                    if theta < 0.0:
-                        theta += 2 * np.pi
-                    circle_thetas[i].append(theta)
-                    circle_radii[i].append(radius)
+        col = (0, 255, 0)
+        for i, circle in enumerate(_CAP_CENTERS):
+            dx = x_back - circle[0]
+            dy = y_back - circle[1]
+            radius = np.sqrt(dx**2 + dy**2)
+            if texture_map_labels.circle_radii - pix_width / 2.0 < radius < texture_map_labels.circle_radii + offset + pix_width / 2.0:
+                circle_coords[i].append((x, y))
+                theta = np.arctan2(dy, dx)
+                if theta < 0.0:
+                    theta += 2 * np.pi
+                circle_thetas[i].append(theta)
+                circle_radii[i].append(radius)
 
-                    #put_pixel(img, x, y, col)
-                col = (255, 0, 0)
+                #put_pixel(img, x, y, col)
+            col = (255, 0, 0)
+
+    #Image.fromarray(img_mask).save("./DataCanonical/debug_pad.png")
 
     for i in range(4):
         d_along_as_np = np.array(d_along[i])
@@ -703,7 +735,7 @@ def light_weight_pad(image: np.ndarray, n_pixels: int) -> np.ndarray:
         x, y = pix
         col = (int(d_along_val * 255), int(d_along_val * 255), int(d_along_val * 255))
         theta = d_along_val * 2 * np.pi
-        radius = _CAP_RADIUS - d_out_val
+        radius = texture_map_labels.circle_radii - d_out_val
         x_in = int(width * (_CAP_CENTERS[0][0] + radius * np.cos(theta)))
         y_in = int(height * (_CAP_CENTERS[0][1] + radius * np.sin(theta)))
         put_pixel(img, x, y, get_pixel(img, x_in, y_in))
@@ -714,7 +746,7 @@ def light_weight_pad(image: np.ndarray, n_pixels: int) -> np.ndarray:
         x, y = pix
         col = (int(d_along_val * 255), int(d_along_val * 255), int(d_along_val * 255))
         theta = (1.0 - d_along_val)  * 2 * np.pi
-        radius = _CAP_RADIUS - d_out_val
+        radius = texture_map_labels.circle_radii - d_out_val
         x_in = int(width * (_CAP_CENTERS[1][0] + radius * np.cos(theta)))
         y_in = int(height * (_CAP_CENTERS[1][1] + radius * np.sin(theta)))
         put_pixel(img, x, y, get_pixel(img, x_in, y_in))
@@ -724,7 +756,7 @@ def light_weight_pad(image: np.ndarray, n_pixels: int) -> np.ndarray:
         col = (int(theta * 255), int(theta * 255), int(theta * 255))
         d_along = 1.0 - theta / (2 * np.pi) 
         assert 0.0 <= d_along <= 1.0, "d_along out of range"
-        d_out = radius - _CAP_RADIUS
+        d_out = radius - texture_map_labels.circle_radii
         #assert 0 <= radius <= offset, "radius out of range"
         pt_along_edge = d_along * diamond_corners[top_edge] + (1.0 - d_along) * diamond_corners[(top_edge + 1) % 4]
         pt_other_edge = pt_along_edge - diamond_edge_norms[top_edge] * d_out
@@ -737,7 +769,7 @@ def light_weight_pad(image: np.ndarray, n_pixels: int) -> np.ndarray:
         col = (int(theta * 255), int(theta * 255), int(theta * 255))
         d_along = theta / (2 * np.pi) 
         assert 0.0 <= d_along <= 1.0, "d_along out of range"
-        d_out = radius - _CAP_RADIUS
+        d_out = radius - texture_map_labels.circle_radii
         #assert 0 <= radius <= offset, "radius out of range"
         pt_along_edge = d_along * diamond_corners[bottom_edge] + (1.0 - d_along) * diamond_corners[(bottom_edge + 1) % 4]
         pt_other_edge = pt_along_edge - diamond_edge_norms[bottom_edge] * d_out

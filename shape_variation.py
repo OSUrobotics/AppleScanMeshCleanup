@@ -13,6 +13,7 @@ from typing import Iterable
 from obj_geometry import read_obj, write_obj
 from filename_fixing import _split_filename_into_apple_type_and_number, write_material_file
 from MeshLabCleanup import _process_mesh
+from base_color import create_variation
 
 import numpy as np
 
@@ -181,6 +182,7 @@ def _load_shape_pca(model: ShapePCA | str | Path) -> ShapePCA:
 def generate_random_variations(
         input_path_template: str | Path,
         input_path_texture: str | Path,
+        input_path_texture_base: str | Path,
         pca_components: ShapePCA | str | Path,
         num_variations: int,
         output_dir: str | Path,
@@ -207,10 +209,12 @@ def generate_random_variations(
     vertex_loc, vertex_uv, vert_uv_ids, vertex_normals, face_triangles, face_uv_triangles, face_norm_ids, mtllibs = template_parts    
 
     rng = np.random.default_rng(seed)
-    original_id = [int(rng.integers(len(pca.weights))) for _ in range(num_variations)]
+    original_id_indx = [int(rng.integers(len(pca.weights))) for _ in range(num_variations)]
+    original_id = pca.apple_ids[original_id_indx]
     texture_ids = [int(rng.integers(len(pca.apple_ids))) for _ in range(num_variations)]
+    texture_ids = pca.apple_ids[texture_ids]
     generated = [
-        _keep_similar_to_original(pca, which=original_id[i], rng=rng)
+        _keep_similar_to_original(pca, which=original_id_indx[i], rng=rng)
         for i in range(num_variations)
     ]
 
@@ -250,13 +254,18 @@ def generate_random_variations(
                   material_name=output_path.with_suffix(".mtl").name
                   )
 
-        # Copy the texture file over to the output directory
+        # Generate a random texture
         input_texture_name = f"{pca.apple_name}_{texture_id:03d}_{pca.mesh_name}.jpg"
         texture_source = Path(input_path_texture).with_name(input_texture_name)
         texture_destination = output_path.with_name(texture_name)
-        if texture_source.exists():
-            import shutil
-            shutil.copy(texture_source, texture_destination)
+        create_variation(input_path=texture_source,
+                         output_path=texture_destination,
+                         image_size_start=128,
+                         image_size_final=2048,
+                         noise_pos=0.5,
+                         noise_color=0.25,
+                         noise_detail=0.1,
+                         b_write_debug_images=False)
     return output_paths
 
 
@@ -275,7 +284,7 @@ def main() -> None:
     generate.add_argument("--pca-file", nargs="?", default="./DataCanonical/model.npz", type=Path)
     generate.add_argument("--count", nargs="?", default=15, type=int)
     generate.add_argument("--output-dir", nargs="?", default="Variations", type=Path)
-    generate.add_argument("--texture-dir", nargs="?", default="FullRes", type=Path)
+    generate.add_argument("--texture-dir", nargs="?", default="PaddedTexture", type=Path)
     generate.add_argument("--seed", type=int, help="Seed for repeatable random variations.")
 
     args = parser.parse_args()
@@ -292,7 +301,8 @@ def main() -> None:
     else:
         pca_file = Path(args.pca_file)
         paths = generate_random_variations(input_path_template=Path(args.root_dir).parent / "Canonical" / "apple_fullres.obj",
-                                           input_path_texture=Path(args.root_dir) / args.texture_dir / "foo.jpg",
+                                           input_path_texture=Path(args.root_dir) / args.texture_dir / "FullRes.jpg",
+                                           input_path_texture_base= Path(args.root_dir) / "TextureBase",
                                            pca_components=pca_file,
                                            num_variations=args.count,
                                            output_dir=Path(args.root_dir) / args.output_dir,

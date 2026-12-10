@@ -31,14 +31,7 @@ import trimesh
 from filename_fixing import _split_filename_into_apple_type_and_number, write_material_file
 from obj_geometry import read_obj 
 from seam_topology import SeamInfo, SeamTopology
-
-
-_CAP_RADIUS = 0.1 - 0.01
-_UV_PADDING = 3.0 / 1024.0
-_CAP_CENTERS = np.array([
-    [0.9 - _UV_PADDING, 0.1 + _UV_PADDING],
-    [0.1 + _UV_PADDING, 0.9 - _UV_PADDING],
-])
+from projection_routines import texture_map_labels
 
 
 def check_texture_uvs(seam_topology: SeamTopology, vertex_uvs: np.ndarray, vertex_uv_ids: np.ndarray, face_texture_ids: np.ndarray, b_is_circle: bool) -> None:
@@ -91,7 +84,7 @@ def check_texture_uvs(seam_topology: SeamTopology, vertex_uvs: np.ndarray, verte
     else:
         stem_seam_uvs = []
 
-    circles = [(_CAP_CENTERS[0], _CAP_RADIUS), (_CAP_CENTERS[1], _CAP_RADIUS), (_CAP_CENTERS[0], 0.1 * _CAP_RADIUS), (_CAP_CENTERS[1], 0.5 * _CAP_RADIUS)]
+    circles = [(texture_map_labels.circle_centers[0], texture_map_labels.circle_radii), (texture_map_labels.circle_centers[1], texture_map_labels.circle_radii), (texture_map_labels.circle_centers[0], 0.1 * texture_map_labels.circle_radii), (texture_map_labels.circle_centers[1], 0.5 * texture_map_labels.circle_radii)]
     for uvs, circle in zip([top_seam_uvs, bottom_seam_uvs, stem_seam_uvs, calyx_seam_uvs], circles):
         center, radius = circle
 
@@ -387,7 +380,7 @@ def _check_diamond(diamond_uvs: np.ndarray, faces: np.ndarray) -> np.ndarray:
     """Contract the body along the cap-to-cap diagonal when its triangles overlap a cap."""
     triangles = diamond_uvs[faces]
     overlaps = False
-    for center in _CAP_CENTERS:
+    for center in texture_map_labels.circle_centers:
         relative = triangles - center
         following = np.roll(relative, -1, axis=1)
         cross = relative[:, :, 0] * following[:, :, 1] - relative[:, :, 1] * following[:, :, 0]
@@ -402,7 +395,7 @@ def _check_diamond(diamond_uvs: np.ndarray, faces: np.ndarray) -> np.ndarray:
         fraction = np.clip(fraction, 0, 1)
         nearest = relative + fraction[:, :, None] * edge
         distance_squared = np.sum(nearest * nearest, axis=2).min(axis=1)
-        if np.any(inside | (distance_squared < _CAP_RADIUS ** 2)):
+        if np.any(inside | (distance_squared < texture_map_labels.circle_radii ** 2)):
             overlaps = True
             break
     if not overlaps:
@@ -410,8 +403,8 @@ def _check_diamond(diamond_uvs: np.ndarray, faces: np.ndarray) -> np.ndarray:
 
     diagonal = np.array([1.0, -1.0]) / np.sqrt(2.0)
     positions = diamond_uvs @ diagonal
-    cap_positions = _CAP_CENTERS @ diagonal
-    limit = min(cap_positions[0], -cap_positions[1]) - _CAP_RADIUS - _UV_PADDING
+    cap_positions = texture_map_labels.circle_centers @ diagonal
+    limit = min(cap_positions[0], -cap_positions[1]) - texture_map_labels.circle_radii - texture_map_labels.padding
     if limit <= 0:
         raise ValueError("Cap charts leave no room for the middle chart.")
     extent = float(np.max(np.abs(positions)))
@@ -501,7 +494,7 @@ def _pack_cap_uvs(local_uvs: np.ndarray, center: np.ndarray, chart_id: int) -> n
         raise ValueError(f"Chart {chart_id} has invalid or zero UV extent.")
     offsets = local_uvs - np.median(local_uvs, axis=0)
     max_radius = float(np.max(np.linalg.norm(offsets, axis=1)))
-    return center + offsets * (_CAP_RADIUS / max_radius)
+    return center + offsets * (texture_map_labels.circle_radii / max_radius)
 
 
 def _parameterize_cut_mesh(
@@ -695,7 +688,7 @@ def _parameterize_cut_mesh(
     output_uvs = []
     vertex_offset = 0
     # Putting the pixels at the corners slightly inside
-    pad = _UV_PADDING
+    pad = texture_map_labels.padding
     chart_id = 1
 
     # Make a holder for the list of lists for the faces. Fill it with empty lists for each chart.
@@ -754,13 +747,13 @@ def _parameterize_cut_mesh(
             n_fs += len(local_faces)
         else:
             if is_bottom:
-                packed_uvs = _pack_cap_uvs(local_uvs, _CAP_CENTERS[1], chart_id)
+                packed_uvs = _pack_cap_uvs(local_uvs, texture_map_labels.circle_centers[1], chart_id)
                 face_lists["bottom"] = set(range(n_fs, n_fs + len(local_faces)))
                 n_fs += len(local_faces)
                 chart_id += 1
                 mid_uvs = np.median(packed_uvs, axis=0)
             elif is_top:
-                packed_uvs = _pack_cap_uvs(local_uvs, _CAP_CENTERS[0], chart_id)
+                packed_uvs = _pack_cap_uvs(local_uvs, texture_map_labels.circle_centers[0], chart_id)
                 face_lists["top"] = set(range(n_fs, n_fs + len(local_faces)))
                 n_fs += len(local_faces)
                 chart_id += 1

@@ -25,11 +25,9 @@ from seam_topology import SeamInfo, SeamTopology
 import numpy as np
 from scipy.spatial import Delaunay
 from MeshLabCleanup import check_topology
-from uv_texture import _CAP_RADIUS, _CAP_CENTERS, _UV_PADDING
+from projection_routines import texture_map_labels
 
 
-_TEXTURE_SIZE = 4096
-_UV_CALYX_RADIUS = 0.05
 _CENTER_DOT_RADIUS = 0.012
 _AXIS_LINE_HALF_WIDTH = 0.004
 _SEAM_LINE_HALF_WIDTH = 0.004
@@ -313,7 +311,7 @@ def _top_uv(
     in_zero_to_one = np.hypot(point[0], point[2]) / ring_radius
     #in_zero_to_one = in_zero_to_one ** 2
     theta = math.atan2(point[2], point[0])
-    scale = in_zero_to_one * _CAP_RADIUS
+    scale = in_zero_to_one * texture_map_labels.circle_radii
     u = center[0] + np.cos(theta) * scale
     v = center[1] + np.sin(theta) * scale
     return u, v
@@ -358,7 +356,7 @@ def _bottom_uv(
     radius = math.hypot(point[0], point[2])
 
     theta = math.atan2(point[2], point[0])
-    outer_radius = _CAP_RADIUS
+    outer_radius = texture_map_labels.circle_radii
     if radius <= calyx_radius:
         scale = (outer_radius * 0.5) * radius / calyx_radius
     else:
@@ -367,7 +365,7 @@ def _bottom_uv(
         scale = in_zero_one * (outer_radius) + (1 - in_zero_one) * (outer_radius * 0.5)
 
     assert 0 <= scale <= outer_radius + 0.0001, f"scale={scale}"
-    return _CAP_CENTERS[1][0] + np.cos(theta) * scale, _CAP_CENTERS[1][1] + np.sin(theta) * scale
+    return texture_map_labels.circle_centers[1, 0] + np.cos(theta) * scale, texture_map_labels.circle_centers[1, 1] + np.sin(theta) * scale
 
 
 def _longitude(point: tuple[float, float, float]) -> float:
@@ -387,24 +385,24 @@ def _write_texture_map(
     vertex_dot_pixels = set()
     for vertex_u, vertex_v in vertex_uvs:
         column_min = max(
-            0, math.ceil((vertex_u - _VERTEX_DOT_RADIUS) * _TEXTURE_SIZE - 0.5)
+            0, math.ceil((vertex_u - _VERTEX_DOT_RADIUS) * texture_map_labels.tex_map_size - 0.5)
         )
         column_max = min(
-            _TEXTURE_SIZE - 1,
-            math.floor((vertex_u + _VERTEX_DOT_RADIUS) * _TEXTURE_SIZE - 0.5),
+            texture_map_labels.tex_map_size - 1,
+            math.floor((vertex_u + _VERTEX_DOT_RADIUS) * texture_map_labels.tex_map_size - 0.5),
         )
         row_min = max(
             0,
-            math.ceil((1 - vertex_v - _VERTEX_DOT_RADIUS) * _TEXTURE_SIZE - 0.5),
+            math.ceil((1 - vertex_v - _VERTEX_DOT_RADIUS) * texture_map_labels.tex_map_size - 0.5),
         )
         row_max = min(
-            _TEXTURE_SIZE - 1,
-            math.floor((1 - vertex_v + _VERTEX_DOT_RADIUS) * _TEXTURE_SIZE - 0.5),
+            texture_map_labels.tex_map_size - 1,
+            math.floor((1 - vertex_v + _VERTEX_DOT_RADIUS) * texture_map_labels.tex_map_size - 0.5),
         )
         for row in range(row_min, row_max + 1):
-            pixel_v = 1.0 - (row + 0.5) / _TEXTURE_SIZE
+            pixel_v = 1.0 - (row + 0.5) / texture_map_labels.tex_map_size
             for column in range(column_min, column_max + 1):
-                pixel_u = (column + 0.5) / _TEXTURE_SIZE
+                pixel_u = (column + 0.5) / texture_map_labels.tex_map_size
                 if (
                     (pixel_u - vertex_u) ** 2 + (pixel_v - vertex_v) ** 2
                     <= _VERTEX_DOT_RADIUS**2
@@ -412,12 +410,12 @@ def _write_texture_map(
                     vertex_dot_pixels.add((row, column))
 
     image = bytearray()
-    radius = _CAP_RADIUS
-    for row in range(_TEXTURE_SIZE):
-        v = 1.0 - (row + 0.5) / _TEXTURE_SIZE
+    radius = texture_map_labels.circle_radii
+    for row in range(texture_map_labels.tex_map_size):
+        v = 1.0 - (row + 0.5) / texture_map_labels.tex_map_size
         image.append(0)
-        for column in range(_TEXTURE_SIZE):
-            u = (column + 0.5) / _TEXTURE_SIZE
+        for column in range(texture_map_labels.tex_map_size):
+            u = (column + 0.5) / texture_map_labels.tex_map_size
             color = (255, 255, 255)
             if abs(u - 0.5) + abs(v - 0.5) <= 0.5:
                 color = (255, 0, 0)
@@ -433,13 +431,13 @@ def _write_texture_map(
                     color = (144, 238, 144)
                 elif abs(u + v - 0.5) <= _SEAM_LINE_HALF_WIDTH * math.sqrt(2):
                     color = (173, 216, 230)
-            if (u - _CAP_CENTERS[0][0]) ** 2 + (v - _CAP_CENTERS[0][1]) ** 2 <= radius**2:
+            if (u - texture_map_labels.circle_centers[0, 0]) ** 2 + (v - texture_map_labels.circle_centers[0, 1]) ** 2 <= radius**2:
                 color = (0, 255, 0)
-            if (u - _CAP_CENTERS[1][0]) ** 2 + (v - _CAP_CENTERS[1][1]) ** 2 <= radius**2:
+            if (u - texture_map_labels.circle_centers[1, 0]) ** 2 + (v - texture_map_labels.circle_centers[1, 1]) ** 2 <= radius**2:
                 color = (100, 50, 228)
-                if (u - _CAP_CENTERS[1][0]) ** 2 + (v - _CAP_CENTERS[1][1]) ** 2 <= _UV_CALYX_RADIUS**2:
+                if (u - texture_map_labels.circle_centers[1, 0]) ** 2 + (v - texture_map_labels.circle_centers[1, 1]) ** 2 <= texture_map_labels.calyx_radii**2:
                     color = (50, 100, 228)
-            for center in (_CAP_CENTERS[0], _CAP_CENTERS[1]):
+            for center in (texture_map_labels.circle_centers[0, :], texture_map_labels.circle_centers[1, :]):
                 du, dv = u - center[0], v - center[1]
                 if du * du + dv * dv <= _CENTER_DOT_RADIUS**2:
                     color = (128, 128, 128)
@@ -464,7 +462,7 @@ def _write_texture_map(
         b"\x89PNG\r\n\x1a\n"
         + png_chunk(
             b"IHDR",
-            struct.pack(">IIBBBBB", _TEXTURE_SIZE, _TEXTURE_SIZE, 8, 2, 0, 0, 0),
+            struct.pack(">IIBBBBB", texture_map_labels.tex_map_size, texture_map_labels.tex_map_size, 8, 2, 0, 0, 0),
         )
         + png_chunk(b"IDAT", zlib.compress(image))
         + png_chunk(b"IEND", b"")
@@ -493,7 +491,7 @@ def _create_topology(
     calyx_point = ms.points[ms.calyx_ring[0]]
     calyx_radius = math.hypot(calyx_point[0], calyx_point[2])
     # Add the calyx ring to the seam topology records
-    if not 0 < calyx_radius < bottom_radius or not 0 < _UV_CALYX_RADIUS < _CAP_RADIUS:
+    if not 0 < calyx_radius < bottom_radius or not 0 < texture_map_labels.calyx_radii < texture_map_labels.circle_radii:
         raise ValueError("The calyx radii must be positive and smaller than their bottom boundary radii.")
     seam_path = output_path.with_name(f"{output_path.stem}_seam_topology.json")
     top_point = ms.points[top_vertex]
@@ -557,7 +555,7 @@ def _write_obj_with_uv(
     calyx_point = ms.points[ms.calyx_ring[0]]
     calyx_radius = math.hypot(calyx_point[0], calyx_point[2])
     # Add the calyx ring to the seam topology records
-    if not 0 < calyx_radius < bottom_radius or not 0 < _UV_CALYX_RADIUS < _CAP_RADIUS:
+    if not 0 < calyx_radius < bottom_radius or not 0 < texture_map_labels.calyx_radii < texture_map_labels.circle_radii:
         raise ValueError("The calyx radii must be positive and smaller than their bottom boundary radii.")
     bottom_y = ms.points[bottom_ring[0]][1]
     top_y = ms.points[top_ring[0]][1]
@@ -601,7 +599,7 @@ def _write_obj_with_uv(
             for v_id, vertex in enumerate(face):
                 point = ms.points[vertex]
                 if is_top:
-                    uv = _top_uv(point, _CAP_CENTERS[0], top_radius)
+                    uv = _top_uv(point, texture_map_labels.circle_centers[0, :], top_radius)
                 elif is_bottom:
                     uv = _bottom_uv(point, ring_radius=bottom_radius, calyx_radius=calyx_radius)
                 else:

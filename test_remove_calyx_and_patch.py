@@ -6,7 +6,7 @@ from remove_calyx_and_patch import (
     _fit_and_relax_patch_uvs, _grid_patch, _largest_inscribed_circle,
     _ordered_calyx_boundary,
 )
-from uv_texture import _CAP_CENTERS, _CAP_RADIUS
+from uv_texture import texture_map_labels.circle_centers, texture_map_labels.circle_radii
 
 
 class GridPatchUVTest(unittest.TestCase):
@@ -26,10 +26,10 @@ class GridPatchUVTest(unittest.TestCase):
         vertices = np.vstack((vertices, [0.7, 0, 0.4]))
         faces = np.array([[i, (i + 1) % count, count] for i in range(count)])
         ring = list(range(count))
-        regular = np.vstack((_CAP_CENTERS[1] + 0.5 * _CAP_RADIUS * circle, _CAP_CENTERS[1]))
+        regular = np.vstack((texture_map_labels.circle_centers[1] + 0.5 * texture_map_labels.circle_radii * circle, texture_map_labels.circle_centers[1]))
         radii = 0.85 + 0.22 * np.cos(7 * angles)
-        irregular = np.vstack((_CAP_CENTERS[1] + 0.5 * _CAP_RADIUS * radii[:, None] * circle,
-                               _CAP_CENTERS[1]))
+        irregular = np.vstack((texture_map_labels.circle_centers[1] + 0.5 * texture_map_labels.circle_radii * radii[:, None] * circle,
+                               texture_map_labels.circle_centers[1]))
         regular_points, _, regular_faces, _ = _grid_patch(
             vertices, regular, faces, faces, ring, vertices[count]
         )
@@ -46,8 +46,8 @@ class GridPatchUVTest(unittest.TestCase):
         grid = (points[count:, [0, 2]] - circle_center) / (2 * circle_radius / (count // 20))
         np.testing.assert_allclose(grid, np.round(grid), atol=1e-10)
         self.assertEqual(len(grid), 9)
-        self.assertTrue(np.all(np.linalg.norm(patch_uvs[count:] - _CAP_CENTERS[1], axis=1)
-                               <= 0.45 * _CAP_RADIUS))
+        self.assertTrue(np.all(np.linalg.norm(patch_uvs[count:] - texture_map_labels.circle_centers[1], axis=1)
+                               <= 0.45 * texture_map_labels.circle_radii))
 
     def test_patch_uvs_use_face_indices(self):
         count = 40
@@ -60,8 +60,8 @@ class GridPatchUVTest(unittest.TestCase):
         vertices = np.column_stack((xz[:, 0], np.zeros(count), xz[:, 1]))
         vertices = np.vstack((vertices, [0, 0, 0]))
         faces = np.array([[i, (i + 1) % count, count] for i in range(count)])
-        ring_uvs = _CAP_CENTERS[1] + 0.5 * _CAP_RADIUS * circle
-        uvs = np.vstack((np.zeros((count + 1, 2)), ring_uvs, _CAP_CENTERS[1]))
+        ring_uvs = texture_map_labels.circle_centers[1] + 0.5 * texture_map_labels.circle_radii * circle
+        uvs = np.vstack((np.zeros((count + 1, 2)), ring_uvs, texture_map_labels.circle_centers[1]))
         uv_faces = faces + count + 1
 
         for order in (np.arange(count), np.arange(count)[::-1]):
@@ -72,8 +72,8 @@ class GridPatchUVTest(unittest.TestCase):
                 np.testing.assert_allclose(patch_uvs[:count], ring_uvs[order])
                 self.assertGreater(len(points), count + 1)
                 self.assertTrue(np.all(
-                    np.linalg.norm(patch_uvs[count:] - _CAP_CENTERS[1], axis=1)
-                    <= 0.45 * _CAP_RADIUS
+                    np.linalg.norm(patch_uvs[count:] - texture_map_labels.circle_centers[1], axis=1)
+                    <= 0.45 * texture_map_labels.circle_radii
                 ))
                 self.assertAlmostEqual(points[center, 1], 2)
                 coords = points[:, [0, 2]]
@@ -88,14 +88,14 @@ class GridPatchUVTest(unittest.TestCase):
                 )
 
         mirrored_uvs = uvs.copy()
-        mirrored_uvs[count + 1:, 0] = 2 * _CAP_CENTERS[1, 0] - mirrored_uvs[count + 1:, 0]
+        mirrored_uvs[count + 1:, 0] = 2 * texture_map_labels.circle_centers[1, 0] - mirrored_uvs[count + 1:, 0]
         _, patch_uvs, triangles, _ = _grid_patch(
             vertices, mirrored_uvs, faces, uv_faces, np.arange(count), vertices[count]
         )
         np.testing.assert_allclose(patch_uvs[:count], mirrored_uvs[count + 1:2 * count + 1])
         self.assertTrue(np.all(
-            np.linalg.norm(patch_uvs[count:] - _CAP_CENTERS[1], axis=1)
-            <= 0.45 * _CAP_RADIUS
+            np.linalg.norm(patch_uvs[count:] - texture_map_labels.circle_centers[1], axis=1)
+            <= 0.45 * texture_map_labels.circle_radii
         ))
 
     def test_similarity_fit_then_two_relaxation_steps(self):
@@ -107,9 +107,9 @@ class GridPatchUVTest(unittest.TestCase):
         theta = 0.6
         rotation = np.array([[np.cos(theta), -np.sin(theta)],
                              [np.sin(theta), np.cos(theta)]])
-        fitted = _CAP_CENTERS[1] + (0.45 * _CAP_RADIUS / np.sqrt(2)) * (xz @ rotation)
+        fitted = texture_map_labels.circle_centers[1] + (0.45 * texture_map_labels.circle_radii / np.sqrt(2)) * (xz @ rotation)
         initial = fitted.copy()
-        initial[4:] = _CAP_CENTERS[1] + (fitted[4:] - _CAP_CENTERS[1]) * 0.5
+        initial[4:] = texture_map_labels.circle_centers[1] + (fitted[4:] - texture_map_labels.circle_centers[1]) * 0.5
 
         expected = fitted.copy()
         for _ in range(2):
@@ -118,7 +118,7 @@ class GridPatchUVTest(unittest.TestCase):
                 weights = 1 / np.linalg.norm(vertices[neighbors] - vertices[vertex], axis=1)
                 expected[vertex] = np.average(previous[neighbors], axis=0, weights=weights)
         result = _fit_and_relax_patch_uvs(
-            vertices, initial, triangles, 4, np.zeros(2), np.sqrt(2), _CAP_CENTERS[1], 1
+            vertices, initial, triangles, 4, np.zeros(2), np.sqrt(2), texture_map_labels.circle_centers[1], 1
         )
         np.testing.assert_allclose(result, expected, atol=1e-12)
 
@@ -127,28 +127,28 @@ class GridPatchUVTest(unittest.TestCase):
         vertices = np.column_stack((xz[:, 0], np.zeros(len(xz)), xz[:, 1]))
         triangles = np.array([[0, 1, 4], [1, 2, 4], [2, 3, 4], [3, 0, 4]])
         ring = np.array([[-1, -1], [1, 1], [1, -1], [-1, 1]], dtype=float)
-        uv_points = np.vstack((_CAP_CENTERS[1] + 0.03 * ring, _CAP_CENTERS[1]))
+        uv_points = np.vstack((texture_map_labels.circle_centers[1] + 0.03 * ring, texture_map_labels.circle_centers[1]))
         result = _fit_and_relax_patch_uvs(
-            vertices, uv_points, triangles, 4, np.zeros(2), 1, _CAP_CENTERS[1], 1
+            vertices, uv_points, triangles, 4, np.zeros(2), 1, texture_map_labels.circle_centers[1], 1
         )
         edges = result[triangles[:, 1:]] - result[triangles[:, :1]]
         areas = edges[:, 0, 0] * edges[:, 1, 1] - edges[:, 0, 1] * edges[:, 1, 0]
         self.assertTrue(np.any(areas < 0))
         self.assertTrue(np.any(areas > 0))
         np.testing.assert_allclose(result[:4], uv_points[:4])
-        self.assertLessEqual(np.linalg.norm(result[4] - _CAP_CENTERS[1]), 0.45 * _CAP_RADIUS)
+        self.assertLessEqual(np.linalg.norm(result[4] - texture_map_labels.circle_centers[1]), 0.45 * texture_map_labels.circle_radii)
 
     def test_relaxation_remains_inside_uv_circle(self):
         xz = np.array([[-1, -1], [1, -1], [1, 1], [-1, 1], [0, 0]], dtype=float)
         vertices = np.column_stack((xz[:, 0], np.zeros(len(xz)), xz[:, 1]))
         triangles = np.array([[0, 1, 4], [1, 2, 4], [2, 3, 4], [3, 0, 4]])
-        ring = _CAP_CENTERS[1] + [0.2, 0] + 0.01 * xz[:4]
+        ring = texture_map_labels.circle_centers[1] + [0.2, 0] + 0.01 * xz[:4]
         result = _fit_and_relax_patch_uvs(
-            vertices, np.vstack((ring, _CAP_CENTERS[1])), triangles, 4,
-            np.zeros(2), 1, _CAP_CENTERS[1], 1
+            vertices, np.vstack((ring, texture_map_labels.circle_centers[1])), triangles, 4,
+            np.zeros(2), 1, texture_map_labels.circle_centers[1], 1
         )
-        self.assertGreater(result[4, 0], _CAP_CENTERS[1, 0])
-        self.assertLessEqual(np.linalg.norm(result[4] - _CAP_CENTERS[1]), 0.45 * _CAP_RADIUS)
+        self.assertGreater(result[4, 0], texture_map_labels.circle_centers[1, 0])
+        self.assertLessEqual(np.linalg.norm(result[4] - texture_map_labels.circle_centers[1]), 0.45 * texture_map_labels.circle_radii)
 
     def test_largest_circle_handles_concave_ring(self):
         boundary = np.array([[0, 0], [4, 0], [4, 1], [1, 1], [1, 4], [0, 4]])

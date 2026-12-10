@@ -10,11 +10,130 @@ from meshlib import mrmeshpy as mm
 import numpy as np
 from scipy.sparse.linalg import spsolve
 
-from seam_topology import SeamInfo, SeamTopology
+from seam_topology import SeamTopology
 from obj_geometry import create_adjacency_structure, bfs_graph, compute_edge_locs_line, compute_edge_locs_circle
 
 from scipy.sparse import csc_array
 from scipy.sparse.linalg import spsolve
+
+import enum
+
+
+class TextureMapLabels:
+    # An enumerated type that has the bottom, top and middle labels
+    class Label(enum.Enum):
+        BOTTOM = 0
+        TOP = 1
+        MIDDLE = 2
+
+    def __init__(self):
+        # The variables storing the circle centers, radii, and diamond corners
+        self.n_pixels_pad = 3
+        self.padding: float = self.n_pixels_pad / 2048.0  # 3 pixels at the highest resolution
+        # The length between the corner and the diagonal edge
+        diag_edge_len = 2.0 - np.sqrt(2) / 4.0
+        self.circle_radii = diag_edge_len - 2.0 * self.padding
+        self.calyx_radii = 0.5 * self.circle_radii
+        self.circle_centers = np.array([[1.0 - diag_edge_len - self.padding, diag_edge_len + self.padding],
+                                        [diag_edge_len + self.padding, 1.0 - diag_edge_len - self.padding]])
+        self.diamond_corners = np.array([[0.5, self.padding], 
+                                         [1.0 - self.padding, 0.5], 
+                                         [0.5, 1.0 - self.padding], 
+                                         [self.padding, 0.5]])
+        self.tex_map_size = 2048
+
+    def get_mask_inside(self, img_size: int, n_pixel_offset: int) -> np.ndarray:
+        """Return a boolean mask indicating which UV coordinates are inside the diamond and circle regions
+        @img_size: The size of the image (assumed square)
+        @n_pixel_offset: The number of pixels to offset the mask boundaries
+        """
+        mask = np.zeros((img_size, img_size), dtype=bool)
+        # Check circles
+        offset = n_pixel_offset / img_size
+        pix_width = 1.0 / img_size
+        # get a mask of all pixels inside the circles or the diamond
+        mask = np.zeros((img_size, img_size), dtype=bool)
+        # Create an numpy of the size of the image with x,y coordinates of each pixel
+        xv, yv = np.meshgrid(np.linspace(0, 1.0, img_size), np.linspace(0, 1.0, img_size))
+        # All pixels within 
+        inside_top_circle = (xv - texture_map_labels.circle_centers[0, 0][0][0])**2 + (yv - texture_map_labels.circle_centers[0, 0][0][1])**2 < texture_map_labels.circle_radii**2 - pix_width
+        inside_bottom_circle = (xv - texture_map_labels.circle_centers[1, 0][0][0])**2 + (yv - texture_map_labels.circle_centers[1, 0][0][1])**2 < texture_map_labels.circle_radii**2 - pix_width
+        outside_top_circle = (xv - texture_map_labels.circle_centers[0, 0][0][0])**2 + (yv - texture_map_labels.circle_centers[0, 0][0][1])**2 >= texture_map_labels.circle_radii**2 + offset + pix_width
+        outside_bottom_circle = (xv - texture_map_labels.circle_centers[1, 0][0][0])**2 + (yv - texture_map_labels.circle_centers[1, 0][0][1])**2 >= texture_map_labels.circle_radii**2 + offset + pix_width
+        # Rotate the diamond back and scale and check within 0 to 1
+        x_square, y_square = self.map_diamond_to_square(xv, yv)
+
+        diag_edge_length = np.sqrt(0.5**2 + 0.5**2) * 0.5
+        inside_diamond = np.abs(x_square) < diag_edge_length - offset - pix_width
+        inside_diamond &= np.abs(y_square) < diag_edge_length - offset - pix_width
+        outside_diamond = np.abs(x_square) >= diag_edge_length + offset + pix_width
+        outside_diamond |= np.abs(y_square) >= diag_edge_length + offset + pix_width
+        outside = outside_top_circle & outside_bottom_circle & outside_diamond
+        mask = inside_top_circle | inside_bottom_circle | inside_diamond | outside
+        return mask
+    
+    def get_mask_inside_coords(self, img_size: int, n_pixel_offset: int):
+        # Get the i, j indices of the pixels that are inside the mask        
+        inside_indices = np.argwhere(self.get_mask_inside(img_size, n_pixel_offset))
+        return inside_indices
+    
+    def get_mask_outside_coords(self, img_size: int, n_pixel_offset: int):
+        # Get the i, j indices of the pixels that are outside the mask
+        outside_indices = np.argwhere(~self.get_mask_inside(img_size, n_pixel_offset))
+        return outside_indices
+
+    def map_square_to_diamond(self, x: float | np.ndarray, y: float | np.ndarray) -> tuple[float | np.ndarray, float | np.ndarray]:
+        # Map coordinates from the unit square to the diamond shape
+        # First move 0.5,0.5 to the origin for rotation
+        x_shift_origin = x - 0.5
+        y_shift_origin = y - 0.5
+        # Rotate by 45 degrees to map the square to the diamond shape
+        x_rot = x_shift_origin * np.cos(np.pi / 4) - y_shift_origin * np.sin(np.pi / 4)
+        y_rot = x_shift_origin * np.sin(np.pi / 4) + y_shift_origin * np.cos(np.pi / 4)
+        # Scale in x and y to bring the diamond corner to corner to be padding
+        cur_diag = 0.5 * np.sqrt(2)
+        des_diag = 0.5 - self.padding
+        scl_amount = des_diag / cur_diag 
+        # And shift back to the origin
+        x_scl = x_rot * scl_amount
+        y_scl = y_rot * scl_amount
+        # Sift the center back to 0.5, 0.5
+        x_final = x_scl + 0.5
+        y_final = y_scl + 0.5
+        return x_final, y_final
+
+    def map_diamond_to_square(self, x: float | np.ndarray, y: float | np.ndarray) -> tuple[float | np.ndarray, float | np.ndarray]:
+        # Map coordinates from the diamond shape to the unit square
+        # First move 0.5, 0.5 to the origin for rotation
+        x_shift_origin = x - 0.5
+        y_shift_origin = y - 0.5
+        # Rotate by -45 degrees to map the diamond to the square shape
+        x_rot = x_shift_origin * np.cos(-np.pi / 4) - y_shift_origin * np.sin(-np.pi / 4)
+        y_rot = x_shift_origin * np.sin(-np.pi / 4) + y_shift_origin * np.cos(-np.pi / 4)
+        # Scale in x and y to bring the diamond corner plus padding to 0
+        cur_diag = 0.5 * np.sqrt(2)
+        des_diag = 0.5 - self.padding
+        scl_amount = cur_diag / des_diag
+        # And shift back to the origin
+        x_scl = x_rot * scl_amount
+        y_scl = y_rot * scl_amount
+        # Sift the center back to 0.5, 0.5
+        x_final = x_scl + 0.5
+        y_final = y_scl + 0.5
+        return x_final, y_final
+
+    def map_unit_circle_to_texture(self, x: float | np.ndarray, y: float | np.ndarray,  which_circle: int):
+        # Map coordinates from the unit circle to the texture space
+        # Example mapping for the first circle
+        theta = np.atan2(y, x)
+        radii = np.sqrt(x**2 + y**2)
+        x = self.circle_centers[which_circle][0] + self.circle_radii[which_circle] * radii * np.cos(theta)
+        y = self.circle_centers[which_circle][1] + self.circle_radii[which_circle] * radii * np.sin(theta)
+        return x, y
+
+
+# Create an instance of the texture map labels to use in
+texture_map_labels = TextureMapLabels()
 
 
 def label_vs_and_fs(mesh: mm.Mesh, 
@@ -476,6 +595,25 @@ def main() -> None:
     parser.add_argument("output", nargs="?", default="/Users/cindygrimm/PycharmProjects/data/ScannedModels/ProsserEnvyApples/NormalizedTexture/Envy_002_FullRes_seam.obj", type=Path, help="Output OBJ path")
     parser.add_argument("seams", nargs="?", default="/Users/cindygrimm/PycharmProjects/data/ScannedModels/ProsserEnvyApples/Parameterized", type=Path, help="Directory containing seam topology JSON files")
     args = parser.parse_args()
+
+    # Check that the corners are correctly setup
+    img_size = 64
+    x_square, y_square = np.meshgrid(np.linspace(0, 1.0, img_size), np.linspace(0, 1.0, img_size))
+
+    x_diamond, y_diamond = texture_map_labels.map_square_to_diamond(x_square, y_square)
+    corner_indices = [(0, 0), (0, img_size - 1), (img_size - 1, img_size - 1), (img_size - 1, 0)]
+    for corner in range(0, 4):
+        corner_x = x_diamond[corner_indices[corner]]
+        corner_y = y_diamond[corner_indices[corner]]
+        print(f"Corner {corner}: ({corner_x}, {corner_y})")
+        diamond_corner = texture_map_labels.diamond_corners[corner, :]
+        print(f"Expected diamond corner {corner}: ({diamond_corner[0]}, {diamond_corner[1]})")
+        assert(np.isclose(corner_x, diamond_corner[0]))
+        assert(np.isclose(corner_y, diamond_corner[1], 1e-3))
+
+    x_back, y_back = texture_map_labels.map_diamond_to_square(x_diamond, y_diamond)
+    assert(np.allclose(x_back, x_square))
+    assert(np.allclose(y_back, y_square))
 
 
 if __name__ == "__main__":

@@ -2,23 +2,18 @@
 
 import argparse
 import json
+import numpy as np
 from pathlib import Path
 from PIL import Image
 
 from meshlib import mrmeshnumpy as mn
 from meshlib import mrmeshpy as mm
 
-
-import numpy as np
-from scipy.sparse import coo_matrix
-from scipy.sparse.csgraph import connected_components
-from scipy.sparse.linalg import spsolve
-
 from seam_topology import SeamTopology
 from obj_geometry import create_adjacency_structure, read_obj, read_texture, write_obj, bfs_graph
 from filename_fixing import write_material_file
 from patch_stem_calyx_ring import _color_mesh_by_vertex_type
-from uv_texture import _CAP_CENTERS, _CAP_RADIUS
+from uv_texture import texture_map_labels
 
 
 def _remove_and_renumber(vertex_loc: np.ndarray, 
@@ -178,11 +173,11 @@ def cutout_calyx_and_save(input_path: Path, output_path: Path, seam_path: Path):
     calyx_texture = output_path.parent / input_texture.name
     if input_texture.resolve() != calyx_texture.resolve():
         # Cut out the top quarter of the image and save it out as the calyx texture
-        # Take the square at 2 * width * _CAP_RADIUS from the top left corner
+        # Take the square at 2 * width * texture_map_labels.circle_radii from the top left corner
         # and rescale it to to 256x256
         input_image = Image.open(input_texture)
         width, height = input_image.size
-        ll = int(2 * width * _CAP_RADIUS)
+        ll = int(2 * width * texture_map_labels.circle_radii)
 
         top_left_square = input_image.crop((0, 0, ll, ll))
         top_left_square = top_left_square.resize((512, 512))
@@ -194,10 +189,10 @@ def cutout_calyx_and_save(input_path: Path, output_path: Path, seam_path: Path):
     calyx_material = output_path.parent / (output_path.stem + ".mtl")
     write_material_file(calyx_material, calyx_texture.name)
 
-    scl = 0.5 / _CAP_RADIUS
+    scl = 0.5 / texture_map_labels.circle_radii
     for uv in new_vertex_uv:
-        uv[0] = (uv[0] - _CAP_CENTERS[1][0]) * scl + 0.5
-        uv[1] = (uv[1] - _CAP_CENTERS[1][1]) * scl + 0.5
+        uv[0] = (uv[0] - texture_map_labels.circle_centers[1][0]) * scl + 0.5
+        uv[1] = (uv[1] - texture_map_labels.circle_centers[1][1]) * scl + 0.5
 
     write_obj(
             output_path=output_path,

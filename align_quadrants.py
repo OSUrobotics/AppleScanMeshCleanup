@@ -1,19 +1,19 @@
 """
-Align two meshes by aligning patches, then smoothing the seams.
+Align two meshes by aligning the top and bottom circles, and the middle (a square wrapped around the middle)
 To create the patches:
 - The first patch is the top cap. It is defined by a ring of vertices around the shoulder of the top of the sphere.
- it has a center point. The center points of the two meshes should be aligned. The top seam is parameterized by
- edge lengths around the seam.
- - the second patch is the bottom cap. It is defined by a ring of vertices around the shoulder of the bottom of the sphere. It also has a center point, and the bottom seam is parameterized by edge lengths around the seam.
-. It also has a center point. 
-- the third and fourth patches are made by dividing the midsection of the sphere along a vertical seam that connects
-the starting points of the top and bottom seams. The other half of the midsection is defined similarly, but from the mid point
-of the top and bottom sides. 
-For the top and bottom caps first map the boundary to a circle in the plane, with the center point of the origin.
-Do this for both of the meshes. This defines a correspondence between the vertices in the top cap of the two meshes.
-Do the same for the bottom cap.
-Do the same thing for the two side patches, except map them to a rectangle in the plane, with the vertical seam along one edge.
+-- It has a center point at the bottom of where the stem joints
+-- The top seam is parameterized by edge length around the seam.
+- The second patch is the bottom cap. It is defined by a ring of vertices around the shoulder of the bottom of the sphere. I
+ -- The assumption is that the calyx region was removed from the mesh (see remove_calyx) and replaced with a grid of vertices. 
+ -- The center of this grid of vertices defines the center point of the bottom cap.
+ -- The bottom seam boundary is also parameterized by edge lengths around the seam.
+- The middle patch is defined by splitting the mesh along the seam from the top seam to the bottom seam. This is unrolled into a diamond
 
+The alignment assumes that both the canonical mesh sphere and the input mesh have their texture maps defined as given
+in the TextureMapLabels class (see make_mesh_canonical.py and normalize_uv_projection.py). 
+
+The initial correspondence is defined by mapping 
 When reading in the meshes read in just the vertices and the faces, ignoring any duplicate vertices or other attributes.
 """
 
@@ -32,6 +32,7 @@ from meshlib import mrmeshnumpy as mn
 from meshlib import mrmeshpy as mm
 import numpy as np
 from MeshLabCleanup import color_mesh_by_seams
+from base_color import _sphere_map
 from filename_fixing import write_material_file
 from seam_topology import SeamTopology
 from uv_texture import _geodesic
@@ -288,7 +289,6 @@ def _copy_texture(texture_path: Path,
         print(f"Failed to warp {len(f_failed)} faces: {f_failed}")
 
 
-
 def _refine_fit(mesh_vertex_locs, mesh_face_triangles, canonical_vertex_locs, canonical_face_triangles, poles: list[int]):
     """Average neighbors and project each free vertex onto its scan half."""
 
@@ -308,13 +308,38 @@ def _refine_fit(mesh_vertex_locs, mesh_face_triangles, canonical_vertex_locs, ca
 
     refined = canonical_vertex_locs.copy()
     indices = np.setdiff1d(np.arange(len(canonical_vertex_locs)), poles)
-    for _ in range(6):
+    for _ in range(2):
         refined[indices] = (graph[indices] @ refined) / degree[indices, None]
+        last_refined = refined.copy()
         for vertex in indices:
             face, weights, projected = locator.locate(refined[vertex])
             # point = weights @ locator.triangles[face]
             refined[vertex, :] = projected
+
+        # How much did the vertices move in this iteration?
+        max_displacement = np.max(np.linalg.norm(refined - last_refined, axis=1))
+        print(f"Max displacement in this iteration: {max_displacement}")
+        print(f"Mean displacement in this iteration: {np.mean(np.linalg.norm(refined - last_refined, axis=1))}")
+        if max_displacement < 1e-6:
+            break
     return refined
+
+
+def _copy_texture(mesh_vertex_locs, mesh_face_triangles, 
+                  img_original: np.ndarray, img_target: np.ndarray, 
+                  canonical_path: Path,
+                  canonical_uv_mappingcanonical_vertex_locs, canonical_face_triangles, poles: list[int]):
+    """Average neighbors and project each free vertex onto its scan half."""
+
+    # For figuring out which face on the original mesh the point lies in.
+    locator = SurfaceLocator(mesh_vertex_locs, mesh_face_triangles)
+
+    # For mapping from a pixel coordinate in the canonical mesh to a point on the canonical mesh, morphed to match the original mesh
+    mapping_path = canonical_path.with_name(f"{canonical_path.stem}_{img_original.shape[0]}_uv_map.npy")
+    mapping = np.load(mapping_path, allow_pickle=False)
+    # Map each pixel in the canonical image to a point on the canonical mesh
+
+
 
 
 def align_meshes(input_path: Path, output_path: Path, canonical_path: Path):
@@ -335,12 +360,6 @@ def align_meshes(input_path: Path, output_path: Path, canonical_path: Path):
     mesh = mn.meshFromFacesVerts(
         mesh_face_triangles.astype(np.int32), mesh_vertex_loc.astype(np.float32), duplicateNonManifoldVertices=False
     )
-    # Where the seams are
-    #color_mesh_by_seams(input_path=input_path,
-    #                    mesh=mesh,
-    #                    output_path=output_path.with_suffix(".ply"))
-    # All the projection data plus the face vertices
-    #mesh_projected = _project_patches(mesh=mesh, seam_topology=mesh_topology, face_vertex_ids=mesh_face_triangles)
 
     # Read in the canonical mesh
     canonical_mesh_parts = read_obj(canonical_path)
@@ -371,32 +390,11 @@ def align_meshes(input_path: Path, output_path: Path, canonical_path: Path):
                                             canonical_face_triangles=face_triangles,
                                             poles = [canonical_topology.top_vertex, canonical_topology.bottom_vertex])
     
-    #for which_patch, patch_mesh, patch_canonical in zip(patch, mesh_projected, canonical_mesh_projected):
-    #    print("Patch alignment started for a new patch")
-    #    _place_vertices(mesh=mesh,
-    #                    which_patch=which_patch,
-    #                    mesh_patches=patch_mesh, 
-    #                    mesh_vertex_uv=mesh_vertex_uv, 
-    #                    mesh_faces=mesh_face_triangles,
-    #                    mesh_faces_uv=mesh_face_uv_triangles,
-    #                    canonical_mesh=canonical_mesh, 
-    #                    canonical_patches=patch_canonical,
-    #                    canonical_vertex_uv=vertex_uv_canonical, 
-    #                    canonical_faces_uv=face_uv_triangles,
-    #                    canonical_faces=face_triangles)
-    #    mm.saveMesh(canonical_mesh, str(output_path.with_suffix(".ply")))
-
     texture_path = output_path.with_suffix(".jpg")
     # Copy the texture file over 
     if input_path.with_suffix(".jpg").exists():
         import shutil
         shutil.copy(input_path.with_suffix(".jpg"), texture_path)
-    #_copy_texture(texture_path=input_path.with_suffix(".jpg"), 
-    #              topology=canonical_topology,
-    #              vertex_uv_in_mesh=vertex_uv_canonical,
-    #              vertex_uv_in_canonical=vertex_uv_canonical,
-    #              face_uv_triangles=face_uv_triangles,
-    #              output_texture=texture_path)
 
     output_material = output_path.with_suffix(".mtl")
     write_material_file(output_material, texture_path.name)

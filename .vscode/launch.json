@@ -260,7 +260,7 @@
             ]
         },
         {
-            "name": "Debug Generate random pca",
+            "name": "Debug Generate new variations",
             "type": "debugpy",
             "request": "launch",
             "program": "shape_variation.py",

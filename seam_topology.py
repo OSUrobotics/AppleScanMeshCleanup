@@ -4,7 +4,7 @@ Top and bottom vertex locations
 Top and bottom closest vertex ids (id for stem and calyx patching)"""
 
 import json
-import math
+import enum
 
 from pathlib import Path
 import numpy as np
@@ -70,6 +70,14 @@ class SeamTopology:
     Supports reading and writing to a .json file.
     Supports adding a seam with a name and SeamInfo object.
     """
+    class Label(enum.Enum):
+        BOTTOM = 0
+        TOP = 1
+        MIDDLE = 2
+        LEFT_SIDE_SEAM = 3
+        RIGHT_SIDE_SEAM = 4
+        CALYX = 5
+        STEM = 6
     def __init__(self, ymin: float, ymax: float, top_point: tuple, bottom_point: tuple, seams: dict | None = None,
                  top_shoulder_radius: float | None = None, bottom_shoulder_radius: float | None = None,
                  top_vertex: int = -1, bottom_vertex: int = -1,

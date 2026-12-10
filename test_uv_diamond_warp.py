@@ -5,7 +5,7 @@ import numpy as np
 import trimesh
 
 import uv_texture
-from uv_texture import _CAP_CENTERS, _CAP_RADIUS, _UV_PADDING, _check_diamond
+from uv_texture import texture_map_labels.circle_centers, texture_map_labels.circle_radii, _UV_PADDING, _check_diamond
 
 
 def signed_area(points):
@@ -20,16 +20,16 @@ class UVDiamondWarpTests(unittest.TestCase):
         np.testing.assert_array_equal(_check_diamond(uvs, faces), uvs)
 
     def test_overlap_inside_triangle_with_no_vertex_in_circle(self):
-        for center in _CAP_CENTERS:
+        for center in texture_map_labels.circle_centers:
             with self.subTest(center=center):
                 uvs = center + np.array([[-0.2, -0.15], [0.2, -0.15], [0, 0.2]])
                 faces = np.array([[0, 1, 2]])
                 original = uvs.copy()
-                self.assertTrue(np.all(np.linalg.norm(uvs - center, axis=1) > _CAP_RADIUS))
+                self.assertTrue(np.all(np.linalg.norm(uvs - center, axis=1) > texture_map_labels.circle_radii))
                 result = _check_diamond(uvs, faces)
                 np.testing.assert_array_equal(uvs, original)
                 diagonal = np.array([1., -1.]) / np.sqrt(2)
-                limit = abs(_CAP_CENTERS[0] @ diagonal) - _CAP_RADIUS - _UV_PADDING
+                limit = abs(texture_map_labels.circle_centers[0] @ diagonal) - texture_map_labels.circle_radii - _UV_PADDING
                 self.assertLessEqual(np.max(np.abs(result @ diagonal)), limit + 1e-12)
                 np.testing.assert_allclose(result.sum(axis=1), uvs.sum(axis=1))
                 self.assertGreater(signed_area(result) * signed_area(uvs), 0)
@@ -40,19 +40,19 @@ class UVDiamondWarpTests(unittest.TestCase):
         faces = np.array([[0, 1, 2], [3, 4, 2], [0, 2, 3]])
         result = _check_diamond(uvs, faces)
         diagonal = np.array([1., -1.]) / np.sqrt(2)
-        limit = abs(_CAP_CENTERS[0] @ diagonal) - _CAP_RADIUS - _UV_PADDING
+        limit = abs(texture_map_labels.circle_centers[0] @ diagonal) - texture_map_labels.circle_radii - _UV_PADDING
         self.assertLessEqual(np.max(np.abs(result @ diagonal)), limit + 1e-12)
         for face in faces:
             self.assertGreater(signed_area(result[face]) * signed_area(uvs[face]), 0)
         self.assertLess(abs(result[2, 0] - result[2, 1]), abs(uvs[2, 0] - uvs[2, 1]))
 
     def test_edge_intersection_without_vertex_or_center_in_triangle(self):
-        center = _CAP_CENTERS[0]
+        center = texture_map_labels.circle_centers[0]
         uvs = center + np.array([[-0.2, 0.05], [0.2, 0.05], [0, 0.25]])
-        self.assertTrue(np.all(np.linalg.norm(uvs - center, axis=1) > _CAP_RADIUS))
+        self.assertTrue(np.all(np.linalg.norm(uvs - center, axis=1) > texture_map_labels.circle_radii))
         result = _check_diamond(uvs, np.array([[0, 1, 2]]))
         diagonal = np.array([1., -1.]) / np.sqrt(2)
-        limit = abs(_CAP_CENTERS[0] @ diagonal) - _CAP_RADIUS - _UV_PADDING
+        limit = abs(texture_map_labels.circle_centers[0] @ diagonal) - texture_map_labels.circle_radii - _UV_PADDING
         self.assertLessEqual(np.max(result @ diagonal), limit + 1e-12)
         self.assertGreater(signed_area(result) * signed_area(uvs), 0)
 

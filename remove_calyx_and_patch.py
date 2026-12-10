@@ -23,7 +23,7 @@ from obj_geometry import read_obj, read_texture, write_obj, create_adjacency_str
 from filename_fixing import write_material_file
 from patch_stem_calyx_ring import _color_mesh_by_vertex_type
 from remove_calyx import _remove_and_renumber, _calyx_faces
-from uv_texture import _CAP_CENTERS, _CAP_RADIUS
+from uv_texture import texture_map_labels.circle_centers, texture_map_labels.circle_radii
 
 
 def _cross(a, b, c):
@@ -96,9 +96,9 @@ def _place_calyx_vertices_uv(topology: SeamTopology,
                                 boundary_vs = topology.seams["bottom"].vertex_ids,
                                 inside_vs=inside_and_bdry_vs,
                                 center=topology.bottom_vertex,
-                                radius=_CAP_RADIUS - 0.01)
+                                radius=texture_map_labels.circle_radii - 0.01)
     x, map_vs = res_circle[0], res_circle[1]
-    x[:, :] = x + _CAP_CENTERS[1]
+    x[:, :] = x + texture_map_labels.circle_centers[1]
 
     # For the calyx ring vertices, just find the corresponding vertex texture id and put it there
     for vid in inside_vs:
@@ -241,7 +241,7 @@ def _grid_patch(topology: SeamTopology, vertex_locs, vertex_uvs, vertex_uv_ids, 
                 new_grid_vertex_ids.append(len(vertex_locs))
                 vertex_locs.append([point[0], y, point[1]])
                 vertex_uv_ids.append([len(vertex_uvs)])
-                vertex_uvs.append(_CAP_CENTERS[1])
+                vertex_uvs.append(texture_map_labels.circle_centers[1])
                 boundary_locs_xz.append([point[0], point[1]])
                 boundary_locs_y.append(y)
     points_xz = np.asarray(boundary_locs_xz)
@@ -273,12 +273,12 @@ def _grid_patch(topology: SeamTopology, vertex_locs, vertex_uvs, vertex_uv_ids, 
     vertex_uvs_np = np.array(vertex_uvs)
     calyx_uv_boundary_uv = vertex_uvs_np[calyx_uv_boundary, :]
     # Distance to circle of current boundary
-    dist_circle = np.linalg.norm(calyx_uv_boundary_uv - _CAP_CENTERS[1], axis=1)
+    dist_circle = np.linalg.norm(calyx_uv_boundary_uv - texture_map_labels.circle_centers[1], axis=1)
     min_radius = np.min(dist_circle)
     for uv_bdry_id in calyx_uv_boundary:
-        direction = vertex_uvs_np[uv_bdry_id] - _CAP_CENTERS[1]
+        direction = vertex_uvs_np[uv_bdry_id] - texture_map_labels.circle_centers[1]
         direction /= np.linalg.norm(direction)
-        vertex_uvs[uv_bdry_id] = _CAP_CENTERS[1] + min_radius * direction
+        vertex_uvs[uv_bdry_id] = texture_map_labels.circle_centers[1] + min_radius * direction
     
     _place_calyx_vertices_uv(topology=topology,
                              mesh=new_mesh,

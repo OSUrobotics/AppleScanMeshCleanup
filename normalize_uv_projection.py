@@ -24,10 +24,9 @@ from scipy.ndimage import distance_transform_edt
 from filename_fixing import write_material_file
 from seam_topology import SeamTopology
 from obj_geometry import read_obj, read_texture, read_mesh_no_textures, write_obj
-from uv_texture import write_texture_uvs, _CAP_RADIUS, _CAP_CENTERS, _UV_PADDING
+from uv_texture import write_texture_uvs
 from projection_routines import place_in_circle, place_in_square, label_vs_and_fs
-
-_TEXTURE_PADDING_PIXELS = 4
+from projection_routines import texture_map_labels
 
 
 def _check_face_uv(vertex_uv: np.ndarray, 
@@ -206,17 +205,14 @@ def place_uvs_in_new_locs(mesh: mm.Mesh,
                          face_triangle_indices=face_uv_ids,
                          faces=top_fs | bottom_fs)
 
-    top_res = place_in_circle(mesh=mesh, edge_adjacency=edge_adj, boundary_vs=top_seam_vs, inside_vs=top_vs, center=seam_topology.top_vertex, radius=_CAP_RADIUS)
+    top_res = place_in_circle(mesh=mesh, edge_adjacency=edge_adj, boundary_vs=top_seam_vs, inside_vs=top_vs, center=seam_topology.top_vertex, radius=texture_map_labels.circle_radii)
     new_top_locs, map_map_vid_to_row_top = (top_res[0], top_res[1])
-    bottom_res = place_in_circle(mesh=mesh, edge_adjacency=edge_adj, boundary_vs=bottom_seam_vs, inside_vs=bottom_vs, center=bottom_vid, radius=_CAP_RADIUS)
+    bottom_res = place_in_circle(mesh=mesh, edge_adjacency=edge_adj, boundary_vs=bottom_seam_vs, inside_vs=bottom_vs, center=bottom_vid, radius=texture_map_labels.circle_radii)
     new_bottom_locs, map_vid_to_row_bottom = (bottom_res[0], bottom_res[1])
-    new_bottom_locs[:, :] += _CAP_CENTERS[1]
-    new_top_locs[:, :] += _CAP_CENTERS[0]
+    new_bottom_locs[:, :] += texture_map_labels.circle_centers[0]
+    new_top_locs[:, :] += texture_map_labels.circle_centers[1]
 
-    diamond_corners = np.array(
-        [[0.5, _UV_PADDING], [1.0 - _UV_PADDING, 0.5], [0.5, 1.0 - _UV_PADDING], [_UV_PADDING, 0.5]],
-        dtype=np.float64,
-            )
+    diamond_corners = texture_map_labels
 
     # Theoretically, it should only use the edge lengths from the vertices in the
     # inside of the regions, so we don't really need to seperate this, but doing it anyway
