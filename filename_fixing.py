@@ -4,6 +4,12 @@ import os
 from pathlib import Path
 
 
+# The root directory used everywhere, unless overridden by the --root-dir argument.
+ROOT_DIR = Path("/Users/cindygrimm/PycharmProjects/data/ScannedModels/ProsserEnvyApples")
+
+BLENDER_EXECUTABLE = Path("/Applications/Blender.app/Contents/MacOS/Blender")  # Update this to the path of your Blender executable.
+
+
 def write_material_file(material_path: Path, texture_filename: str, b_use_color_kd: bool=False):
     if not b_use_color_kd:
         Ka = (1.0, 1.0, 1.00)

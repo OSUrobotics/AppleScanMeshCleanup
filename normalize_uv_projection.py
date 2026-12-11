@@ -23,7 +23,7 @@ from scipy.ndimage import distance_transform_edt
 
 from filename_fixing import write_material_file
 from seam_topology import SeamTopology
-from obj_geometry import read_obj, read_texture, read_mesh_no_textures, write_obj
+from obj_geometry import read_obj, write_obj
 from uv_texture import write_texture_uvs
 from projection_routines import place_in_circle, place_in_square, label_vs_and_fs
 from projection_routines import texture_map_labels

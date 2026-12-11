@@ -1,11 +1,13 @@
-import argparse
-from functools import partial
-import os
-from pathlib import Path
-
 """ Going from oroginal Revo scans to consistantly parameterized, topologically spherical meshes with a cylindrical parameterization
 Directories
-   OriginalRevoScans : The original output meshes, labeled Apple#FullRes.obj
+All of these options operate on directories, taking files named appletype_index_stuff.obj from one directory, performing the
+operation, and saving the results to the destination directory.
+The root directory is defined here but can be overridden by the --root-dir argument.
+
+Most of the actual code that gets called is in MeshLabCleanup.py 
+The directory names are largely chosen for you, and correspond to the stages of processing described above.
+
+   OriginalRevoScans : The original output meshes, labeled Apple_#_FullRes.obj
    MeshLabCleaned : Derived from the Revo scans by automatic filtering and downsampling
            - it is safe to overwrite these 
    BlenderStemRemoved : Manually cut out the stem 
@@ -20,6 +22,11 @@ Directories
    CheckTopology : Check the topology of the mesh using the seam topology.
    Final : Generate Hi and Low res meshees from BlenderTextured.
    """
+import argparse
+from functools import partial
+import os
+from pathlib import Path
+
 from MeshLabCleanup import (
     check_topology,
     cleanup_mesh,
@@ -44,7 +51,9 @@ from remove_calyx import cutout_calyx_and_save
 from remove_calyx_and_patch import remove_calyx_and_save
 from base_color import kmeans_base_coat
 
+from filename_fixing import ROOT_DIR, BLENDER_EXECUTABLE
 
+# These are meshlab scripts used for various mesh processing operations.
 SCRIPT_DIR = Path(__file__).resolve().parent
 MLX_SCRIPTS = {
     "cleanup": SCRIPT_DIR / "MeshLabScripts" / "MeshLabCleanup.mlx",
@@ -56,59 +65,75 @@ MLX_SCRIPTS = {
 
 
 def parse_args():
+    """Parse command-line arguments."""
     parser = argparse.ArgumentParser(
         description="Clean up, downsample, voxelize, parameterize, parameterize fullres, bake textures, normalize UV textures, remove calyx, align with canonical, or compute base coat using k-means."
     )
     parser.add_argument(
         "--root-dir",
-        required=True,
+        required=False,
+        default=ROOT_DIR,
         help="Path to the root directories containing the meshes to process.",
     )
     parser.add_argument(
         "--operation",
         required=True,
-        choices=(*MLX_SCRIPTS, "rename", "parameterize", "parameterize_fullres", "normalize_uv_projection", "bake_textures", "align_meshes", "downsample", "cutout_calyx", "remove_calyx", "check_topology", "pad_texture_map", "base_coat_kmeans"),
+        # See MLX_SCRIPTS and the list of additional operations below for valid choices.
+        choices=(*MLX_SCRIPTS, 
+                 "parameterize", 
+                 "parameterize_fullres", 
+                 "normalize_uv_projection", 
+                 "bake_textures", 
+                 "align_meshes", 
+                 "downsample", 
+                 "cutout_calyx", 
+                 "remove_calyx", 
+                 "check_topology", 
+                 "pad_texture_map", 
+                 "rename", 
+                 "base_coat_kmeans"),
         help="Operation to run; selects the input/output directories.",
     )
+    # This is only used for a few debugging operations, like rename or check_topology, that do not have dedicated input/output directories.
     parser.add_argument(
         "--source-dir",
         required=False,
         help="One of the subdirectories: eg OriginalRevoScans, MeshLabCleaned, MeshLabDownsampled, and BlenderTextures.",
     )
+    # Same here
     parser.add_argument(
         "--dest-dir",
         required=False,
-        help="One of the subdirectories: egMeshLabCleaned, MeshLabDownsampled, BlenderStemRemoved, Voxelized, BlenderRebaked, NormalizedTexture, and Final.",
+        help="One of the subdirectories: eg MeshLabCleaned, MeshLabDownsampled, BlenderStemRemoved, Voxelized, BlenderRebaked, NormalizedTexture, and Final.",
     )
+    # Same here, but this is the tag after appletype_#_ in the filename
     parser.add_argument(
         "--dest-name",
         required=False,
         help="What to append after Apple# for the file name.",
     )
+    # You can use this to force overwriting, but it's a lot cleaner just to delete the files you want replace
     parser.add_argument(
         "--replace-existing",
         required=False,
         action="store_true",
         help="Overwrite existing files if they exist.",
     )
-    parser.add_argument(
-        "--use_original_material_file",
-        required=False,
-        action="store_true",
-        help="Whether to use the original material file for the mesh.",
-    )
+    # Also used for controlling overwriting behavior, but with a prompt for older files.
     parser.add_argument(
         "--prompt-overwrite-older",
         required=False,
         action="store_true",
         help="List outputs older than their matching inputs and prompt before overwriting.",
     )
+    # Path to the Blender executable for bake_textures option.
     parser.add_argument(
         "--blender",
         required=False,
-        default="/Applications/Blender.app/Contents/MacOS/Blender",
+        default=BLENDER_EXECUTABLE,
         help="Path to the Blender executable for bake_textures option.",
     )
+    # Blender bake arguments - this uses Blender's smart_uv texture mapping, which is ok but not great
     parser.add_argument(
         "--use_smart_uv",
         required=False,
@@ -116,20 +141,43 @@ def parse_args():
         help="Use Blender's smart uv projection to override existing uv texture coordinates for bake_textures option.",
     )
     parser.add_argument(
+        "--image-size",
+        required=False,
+        type=int,
+        default=2048,
+        help="Image size for the baked textures (default: 2048).",
+    )
+    # Increase this and the max-ray-distance if you are getting blank/black spots in the baked textures.
+    parser.add_argument(
         "--cage-extrusion", type=_projection_distance, default=DEFAULT_CAGE_EXTRUSION,
         help="Bake cage extrusion in scene units (default: 0.25).",
     )
+    # Always make sure this is bigger than the cage extrusion to avoid baking artifacts.
     parser.add_argument(
         "--max-ray-distance", type=_projection_distance, default=DEFAULT_MAX_RAY_DISTANCE,
         help="Maximum bake ray distance in scene units (default: 0.35; 0 means unlimited).",
     )
+    # There are three resolutions of the canonical, usually use fullres
     parser.add_argument(
         "--canonical", type=str, default="fullres",
         help="Canonical mesh to align to (default: fullres).",
     )
+    # This controls how accurate the reconstructed base texture is, with more centers leading to finer detail but increased computation time.
     parser.add_argument(
         "--ncenters", type=int, default=30,
         help="Number of centers for k-means clustering (default: 30).",
+    )
+    parser.add_argument(
+        "--variation-shape", type=float, default=0.5,
+        help="Percentage of SD noise to add when generating shape variations (default: 0.5).",
+    )
+    parser.add_argument(
+        "--variation-color-centers", type=float, default=0.5,
+        help="Percentage of SD noise to add when generating random texture detail (default: 0.5).",
+    )
+    parser.add_argument(
+        "--variation-colors", type=float, default=0.5,
+        help="Percentage of SD noise to add to colors when generating random texture detail (default: 0.5).",
     )
     return parser.parse_args()
 
@@ -142,7 +190,7 @@ def main():
     if args.operation == "cleanup":
         # Takes the original scans from Revo and runs 
         #.  - the MeshLabCleanup.mlx to get rid of duplicate vertices, etc, then downsample
-        # Starts with xFullResx and puts xFullResx into the cleaned directory
+        # Starts with apple_id_xFullResx and puts apple_id_xFullResx into the cleaned directory
         input_dir = root_dir / "OriginalRevoScans"
         output_dir = root_dir / "MeshLabCleaned"
         # You will need to manually remove the stem and place them in this directory
@@ -153,12 +201,13 @@ def main():
         process_file = partial(
             cleanup_mesh,
             mlx_script_path=MLX_SCRIPTS["cleanup"],
+            output_tag=args.dest_name
         )
     elif args.operation == "voxelize":
         # The meshes in MeshCleaned up are currently being hand cleaned with the stem removed and put in BlenderStemRemoved
-        # They are then re-textured automatically and placed in BlenderNoStemRebaked
-        #.  - this re-meshes those hand cleaned up meshes and splits the texturemap
-        input_dir = root_dir / "BlenderNoStemRebaked"
+        # They are then (optionally) re-textured automatically and placed in BlenderNoStemRebaked
+        #. This step will use the non-rebaked (but no stem) as input, since the mesh is the same
+        input_dir = root_dir / "BlenderStemRemoved"
         output_dir = root_dir / "Voxelized"
         process_file = partial(
             voxelize_mesh,
@@ -182,6 +231,8 @@ def main():
         )
     elif args.operation == "bake_textures":
         # Now recolor the texture maps with the new UV parameterization
+        # (Optional) if smart_uv is set will take the manually cleaned meshes in BlenderStemRemoved
+        #.  and re-do the texture with Blender's smartuv
         if args.use_smart_uv:
             input_dir = root_dir / "BlenderStemRemoved"
             output_dir = root_dir / "BlenderNoStemRebaked"
@@ -192,7 +243,9 @@ def main():
         if not os.path.exists(output_dir):
             os.makedirs(output_dir)
 
-        # source_dir = root_dir / "BlenderStemRemoved"
+        # Sometimes rebaking from the original scans leaves a lot of gaps; one option is to
+        #. rebake the stem removed and then use those instead of the original scans.
+        # source_dir = root_dir / "BlenderNoStemRebaked"
         source_dir = root_dir / "OriginalRevoScans"
         process_file = partial(
             bake_textures,

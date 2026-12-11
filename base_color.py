@@ -40,7 +40,7 @@ from PIL import Image, ImageFilter
 from filename_fixing import write_material_file
 from obj_geometry import read_obj, read_texture, write_obj
 from pad_texture_maps import light_weight_pad
-from project_surface import texure_map_labels   
+from project_surface import cartesian_to_spherical
 
 
 def example_usage():
@@ -59,33 +59,6 @@ def example_usage():
     query_theta = np.array([np.pi / 4, np.pi / 2])
     query_phi = np.array([0.0, np.pi])
     predicted_values = spline.ev(query_theta, query_phi)
-
-
-def cartesian_to_spherical(x, y, z):
-    """Convert unit sphere Cartesian coordinates (x, y, z) to longitude and colatitude.
-
-    Parameters
-    ----------
-    x, y, z : array_like
-        Cartesian coordinates on a unit sphere (x^2 + y^2 + z^2 = 1).
-
-    Returns
-    -------
-    theta : ndarray
-        Longitude in radians, in the range [0, 2*pi).
-    phi : ndarray
-        Colatitude in radians, in the range [0, pi].
-    """
-    x = np.asarray(x, dtype=float)
-    y = np.asarray(y, dtype=float)
-    z = np.asarray(z, dtype=float)
-
-    phi = np.arccos(np.clip(y, -1.0, 1.0))
-
-    # Map arctan2 output from [-pi, pi] to [0, 2*pi)
-    theta = np.mod(np.arctan2(z, x), 2 * np.pi)
-
-    return theta, phi
 
 
 def _sphere_map(canonical_path: Path, size: int | None = None):
@@ -615,8 +588,9 @@ def create_variation(input_path: Path, output_path: Path, image_size_start: int 
 
 
 def main() -> None:
+    from filename_fixing import ROOT_DIR
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--root-dir", type=Path, default="/Users/cindygrimm/PycharmProjects/data/ScannedModels/ProsserEnvyApples/", help="Directory the paths are relative to")
+    parser.add_argument("--root-dir", type=Path, default=ROOT_DIR, help="Directory the paths are relative to")
     parser.add_argument("--input-path", default=Path("PaddedTexture/Envy_001_FullRes.obj"), type=Path)
     parser.add_argument("--output-path", default=Path("TextureBase/"), type=Path)
     parser.add_argument("--input_canonical", default=Path("./DataCanonical/apple_fullres.obj"), type=Path)

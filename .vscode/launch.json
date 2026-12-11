@@ -5,14 +5,12 @@
     "version": "0.2.0",
     "configurations": [
         {
-            "name": "Debug cleanup (all)",
+            "name": "Debug Step 1 cleanup (all)",
             "type": "debugpy",
             "request": "launch",
             "program": "main.py",
             "console": "internalConsole",
             "args": [
-                "--root-dir",
-                "/Users/cindygrimm/PycharmProjects/data/ScannedModels/ProsserEnvyApples",
                 "--operation",
                 "cleanup",
                 "--dest-name",
@@ -20,14 +18,12 @@
             ]
         },
         {
-            "name": "Debug stem removal bake (all)",
+            "name": "Debug Optional Rebake Texture with Smart UV (all)",
             "type": "debugpy",
             "request": "launch",
             "program": "main.py",
             "console": "internalConsole",
             "args": [
-                "--root-dir",
-                "/Users/cindygrimm/PycharmProjects/data/ScannedModels/ProsserEnvyApples",
                 "--operation",
                 "bake_textures",
                 "--dest-name",
@@ -36,27 +32,23 @@
             ]
         },
         {
-            "name": "Debug voxelize (all)",
+            "name": "Debug Step 2 voxelize (all)",
             "type": "debugpy",
             "request": "launch",
             "program": "main.py",
             "console": "internalConsole",
             "args": [
-                "--root-dir",
-                "/Users/cindygrimm/PycharmProjects/data/ScannedModels/ProsserEnvyApples",
                 "--operation",
                 "voxelize"
             ]
         },
         {
-            "name": "Debug parameterize (all)",
+            "name": "Debug Step 3 parameterize (all)",
             "type": "debugpy",
             "request": "launch",
             "program": "main.py",
             "console": "internalConsole",
             "args": [
-                "--root-dir",
-                "/Users/cindygrimm/PycharmProjects/data/ScannedModels/ProsserEnvyApples",
                 "--operation",
                 "parameterize"
             ]
@@ -68,12 +60,13 @@
             "program": "main.py",
             "console": "internalConsole",
             "args": [
-                "--root-dir",
-                "/Users/cindygrimm/PycharmProjects/data/ScannedModels/ProsserEnvyApples",
                 "--operation",
                 "bake_textures",
                 "--dest-name",
-                "FullRes"
+                "FullRes",
+                "--image-size",
+                "2048"
+                
             ]
         },
         {
@@ -83,8 +76,6 @@
             "program": "main.py",
             "console": "internalConsole",
             "args": [
-                "--root-dir",
-                "/Users/cindygrimm/PycharmProjects/data/ScannedModels/ProsserEnvyApples",
                 "--operation",
                 "downsample"
             ]
@@ -96,8 +87,6 @@
             "program": "main.py",
             "console": "internalConsole",
             "args": [
-                "--root-dir",
-                "/Users/cindygrimm/PycharmProjects/data/ScannedModels/ProsserEnvyApples",
                 "--operation",
                 "downsample_fullres"
             ]
@@ -109,8 +98,6 @@
             "program": "main.py",
             "console": "internalConsole",
             "args": [
-                "--root-dir",
-                "/Users/cindygrimm/PycharmProjects/data/ScannedModels/ProsserEnvyApples",
                 "--operation",
                 "downsample_hires"
             ]
@@ -122,8 +109,6 @@
             "program": "main.py",
             "console": "internalConsole",
             "args": [
-                "--root-dir",
-                "/Users/cindygrimm/PycharmProjects/data/ScannedModels/ProsserEnvyApples",
                 "--operation",
                 "downsample_lowres"
             ]
@@ -135,8 +120,6 @@
             "program": "main.py",
             "console": "internalConsole",
             "args": [
-                "--root-dir",
-                "/Users/cindygrimm/PycharmProjects/data/ScannedModels/ProsserEnvyApples",
                 "--operation",
                 "normalize_uv_projection"
             ]
@@ -148,8 +131,6 @@
             "program": "main.py",
             "console": "internalConsole",
             "args": [
-                "--root-dir",
-                "/Users/cindygrimm/PycharmProjects/data/ScannedModels/ProsserEnvyApples",
                 "--operation",
                 "pad_texture_map"
             ]
@@ -161,8 +142,6 @@
             "program": "main.py",
             "console": "internalConsole",
             "args": [
-                "--root-dir",
-                "/Users/cindygrimm/PycharmProjects/data/ScannedModels/ProsserEnvyApples",
                 "--operation",
                 "remove_calyx",
             ]
@@ -174,8 +153,6 @@
             "program": "main.py",
             "console": "internalConsole",
             "args": [
-                "--root-dir",
-                "/Users/cindygrimm/PycharmProjects/data/ScannedModels/ProsserEnvyApples",
                 "--operation",
                 "cutout_calyx",
             ]
@@ -187,8 +164,6 @@
             "program": "main.py",
             "console": "internalConsole",
             "args": [
-                "--root-dir",
-                "/Users/cindygrimm/PycharmProjects/data/ScannedModels/ProsserEnvyApples",
                 "--operation",
                 "align_meshes",
                 "--canonical",
@@ -202,8 +177,6 @@
             "program": "main.py",
             "console": "internalConsole",
             "args": [
-                "--root-dir",
-                "/Users/cindygrimm/PycharmProjects/data/ScannedModels/ProsserEnvyApples",
                 "--operation",
                 "base_coat_kmeans",
                 "--ncenters",
@@ -217,8 +190,6 @@
             "program": "main.py",
             "console": "internalConsole",
             "args": [
-                "--root-dir",
-                "/Users/cindygrimm/PycharmProjects/data/ScannedModels/ProsserEnvyApples",
                 "--source-dir",
                 "CalyxRemoved",
                 "--operation",

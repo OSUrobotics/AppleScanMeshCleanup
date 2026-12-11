@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Iterable
 from obj_geometry import read_obj, write_obj
 from filename_fixing import _split_filename_into_apple_type_and_number, write_material_file
-from MeshLabCleanup import _process_mesh
+from MeshLabCleanup import _run_meshlab_filter_script
 from base_color import create_variation
 
 import numpy as np
@@ -239,7 +239,7 @@ def generate_random_variations(
         write_material_file(material_path=output_path.with_suffix(".mtl"),
                             texture_filename=texture_name,
                             b_use_color_kd=False)
-        _process_mesh(temp_path, temp_path, Path("./MeshLabScripts/post_variations.mlx"))
+        _run_meshlab_filter_script(temp_path, temp_path, Path("./MeshLabScripts/post_variations.mlx"))
 
         mesh_parts = read_obj(temp_path)
         vertex_loc, vertex_uv, vert_uv_ids, vertex_normals, face_triangles, face_uv_triangles, face_norm_ids, mtllibs = mesh_parts

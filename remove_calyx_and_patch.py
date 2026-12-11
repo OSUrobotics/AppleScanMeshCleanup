@@ -23,7 +23,7 @@ from obj_geometry import read_obj, read_texture, write_obj, create_adjacency_str
 from filename_fixing import write_material_file
 from patch_stem_calyx_ring import _color_mesh_by_vertex_type
 from remove_calyx import _remove_and_renumber, _calyx_faces
-from uv_texture import texture_map_labels.circle_centers, texture_map_labels.circle_radii
+from projection_routines import texture_map_labels
 
 
 def _cross(a, b, c):

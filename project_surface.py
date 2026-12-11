@@ -11,7 +11,6 @@ import numpy as np
 from scipy.spatial import cKDTree
 from PIL import Image
 
-from base_color import cartesian_to_spherical
 from obj_geometry import read_obj
 from projection_routines import texture_map_labels
 
@@ -67,6 +66,33 @@ class SurfaceLocator:
             distance[better] = edge_distance[better]
         closest = int(np.argmin(distance))
         return int(candidates[closest]), weights[closest], projected[closest]
+
+
+def cartesian_to_spherical(x, y, z):
+    """Convert unit sphere Cartesian coordinates (x, y, z) to longitude and colatitude.
+
+    Parameters
+    ----------
+    x, y, z : array_like
+        Cartesian coordinates on a unit sphere (x^2 + y^2 + z^2 = 1).
+
+    Returns
+    -------
+    theta : ndarray
+        Longitude in radians, in the range [0, 2*pi).
+    phi : ndarray
+        Colatitude in radians, in the range [0, pi].
+    """
+    x = np.asarray(x, dtype=float)
+    y = np.asarray(y, dtype=float)
+    z = np.asarray(z, dtype=float)
+
+    phi = np.arccos(np.clip(y, -1.0, 1.0))
+
+    # Map arctan2 output from [-pi, pi] to [0, 2*pi)
+    theta = np.mod(np.arctan2(z, x), 2 * np.pi)
+
+    return theta, phi
 
 
 def project_all_pixels_to_surface(vertex_locs,

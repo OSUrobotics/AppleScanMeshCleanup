@@ -1,20 +1,19 @@
 """ Clean up meshes
-  Clean up 1 (process_mesh): run a MeshLab filter script on the input mesh and save the result.
+  Clean up step 1 (_run_meshlab_filter_script): run the MeshLabCleanUp filter script on the input mesh and save the result.
      - this takes out non-manifold edges, disconnected components, fills holes, and does a downsample
-     - this uses the pymeshlab librar
-  Clean up 2 (voxelize): Use voxelization to remove small tunnels from the mesh. Also removes disconnected components and faces with zero area
+     - this uses the pymeshlab library
+  Clean up step 2 (voxelize): Use voxelization to remove small tunnels from the mesh. Also removes disconnected components and faces with zero area
      - After voxelization the mesh is parameterized for UV texture mapping
         - the middle of the mesh is unrolled into a cylindrical texture map placed diagonally
         - the top and bottom of the mesh are mapped to circular regions (top left and bottom right)
     - this operation uses meshlib (which is not smart enough to keep texture map coords, etc)
     - After the uv parameterization pymeshlab is used to write out the uv coordinates
-  Clean up 3 (downsample to final): Uses pymesnlab and a meshlab script to reduce the mesh to the target counts. 
+  Clean up step 3 (downsample to final): Uses pymesnlab and a meshlab script to reduce the mesh to the target counts. 
     - After downsample, the clicked end points are used to orient the mesh so that the stem is at 0, 0. This reorientation 
       is done with pymeshlab.
 
 """
 import argparse
-import csv
 import json
 import os
 from pathlib import Path
@@ -31,7 +30,7 @@ from MeshLibCleanup import print_mesh_topology
 
 from seam_topology import SeamTopology
 from uv_texture import uv_texture, _find_centers
-from filename_fixing import write_material_file, _apple_name_base
+from filename_fixing import write_material_file, _apple_name_base, _split_filename_into_apple_type_and_number
 from obj_geometry import read_obj, read_mesh_no_textures, write_obj
 
 from patch_stem_calyx_ring import patch_stem_and_ring_calyx
@@ -40,7 +39,7 @@ MeshProcessor = Callable[[Path, Path], Path]
 
 
 def color_mesh_by_seams(input_path: Path, output_path: Path, *, mesh: mm.Mesh | None = None) -> None:
-    """Color the mesh based on seam topology."""
+    """Color the mesh based on seam topology. This is a debugging routine for visualizing seams."""
     # Load the mesh
     if mesh is None:
         mesh = mm.loadMesh(str(input_path))
@@ -92,23 +91,8 @@ def color_mesh_by_seams(input_path: Path, output_path: Path, *, mesh: mm.Mesh | 
     mm.saveMesh(mesh, str(output_path), save_settings)
 
 
-def make_v_mapping(source_path: Path, target_path: Path ) -> dict: 
-    """ Read in both meshes w/o texture map coordinates and use the locations to create a mapping from source vertex ids to target vertex ids based on proximity. """
-    source_mesh = read_mesh_no_textures(source_path)
-    target_mesh = read_mesh_no_textures(target_path)
-
-    source_vertices = np.array([source_mesh.point(v) for v in range(source_mesh.topology.numValidVerts())])
-    target_vertices = np.array([target_mesh.point(v) for v in range(target_mesh.topology.numValidVerts())])
-
-    mapping = {}
-    for i, sv in enumerate(source_vertices):
-        distances = np.linalg.norm(target_vertices - sv, axis=1)
-        mapping[i] = int(np.argmin(distances))
-    return mapping
-
-
 def check_topology(input_path: Path, output_path: Path, *, mesh: mm.Mesh | None = None) -> None:
-    """Check the topology of the mesh using the seam topology."""
+    """Check the topology of the mesh using the seam topology. Another debugging routine"""
     print_mesh_topology(input_path, mesh=mesh)
     seam_path = input_path.with_name(input_path.stem + "_seam_topology.json")
     with seam_path.open(encoding="utf-8") as stream:
@@ -127,7 +111,9 @@ def check_topology(input_path: Path, output_path: Path, *, mesh: mm.Mesh | None 
 
 
 def _rename_mesh(input_path: Path, output_path: Path, use_original_material_file: bool) -> None:
-    """ Copy the obj file over and update material references if needed."""
+    """ Copy the obj file over and update material references if needed.
+    Leaving this here in case needed - if you screw up the names while manually doing the Blender steps
+    this can be used to fix the naming"""
     new_lines = []
     mtl_name = ""
     tex_name = ""
@@ -185,11 +171,15 @@ def _rename_mesh(input_path: Path, output_path: Path, use_original_material_file
     print(f"Renaming mesh {input_path} to {output_path}, texture: {tex_name}, material: {mtl_name}")
 
 
-def _process_mesh(input_path: Path, output_path: Path, mlx_script_path: Path) -> None:
+def _run_meshlab_filter_script(input_path: Path, 
+                               output_path: Path, 
+                               mlx_script_path: Path,
+                               output_tag: str = "") -> None:
+    """ This is the main method for running a Meshlab filter script on a mesh. Called by cleanup_mesh and potentially other mesh processing functions."""
+    print(f"Processing mesh {input_path}")
     ms = pml.MeshSet()
     ms.load_new_mesh(str(input_path))
 
-    print(f"Processing mesh {input_path}")
     ms.load_filter_script(str(mlx_script_path))
     ms.apply_filter_script()
 
@@ -210,6 +200,11 @@ def _process_mesh(input_path: Path, output_path: Path, mlx_script_path: Path) ->
             texture.save(str(renamed_texture))
             ms.set_texture_per_mesh(textname=str(renamed_texture))
 
+        apple_name_base = _apple_name_base(input_path.stem)
+        if output_tag:
+            output_path = output_path.with_name(f"{apple_name_base}_{output_tag}{output_path.suffix}")
+        else:
+            output_path = output_path.with_name(f"{apple_name_base}").with_suffix(output_path.suffix)
         ms.save_current_mesh(
             str(output_path),
             save_textures=True,
@@ -227,17 +222,20 @@ def cleanup_mesh(
     input_path: Path,
     output_path: Path,
     mlx_script_path: Path,
+    output_tag: str = "",
 ) -> Path:
     print("Original Revo scan mesh topology")
     print_mesh_topology(input_path)
 
-    _process_mesh(input_path, output_path, mlx_script_path)
+    _run_meshlab_filter_script(input_path, output_path, mlx_script_path, output_tag)
     print("After MeshLab cleanup mesh topology")
     print_mesh_topology(output_path)
     return output_path
 
 
 def _reorient_mesh(output_path: Path, seam_path: Path) -> tuple[Path, SeamTopology]:
+    """ Orients the mesh so that the stem is at the origin and the apple points down. This is
+    the very last step to do before saving the final versions"""
     with seam_path.open(encoding="utf-8") as handle:
         seam_topology = SeamTopology.from_dict(json.load(handle))
     centers = np.asarray([seam_topology.top_point, seam_topology.bottom_point], dtype=np.float64)
@@ -297,6 +295,8 @@ def _reorient_mesh(output_path: Path, seam_path: Path) -> tuple[Path, SeamTopolo
 def downsample_mesh(
     input_path: Path, output_path: Path, seam_path: Path, mlx_script_paths: list[Path]
 ) -> Path:
+    """ Downsamples the mesh and its texture based on the provided Meshlab filter scripts. 
+    Called by the three different downsample routines: downsample, downsample_fullres, and downsample_hires."""
     from PIL import Image
     print("Original textured mesh topology")
     print_mesh_topology(input_path)
@@ -311,7 +311,7 @@ def downsample_mesh(
         output_path = output_path.with_name(apple_name)
         output_texture_path = output_path.with_name(output_path.stem + ".jpg")
 
-        _process_mesh(input_path, output_path, mlx_script_path)
+        _run_meshlab_filter_script(input_path, output_path, mlx_script_path)
 
         _, seam_topology = _reorient_mesh(output_path=output_path, seam_path=seam_path)
         if tag == "lowres":
@@ -334,6 +334,9 @@ def downsample_mesh(
 
 
 def _remove_unconnected(mesh: mm.Mesh) -> None:
+    """ Removes all disconnected components from the mesh except the largest one. 
+    This helps clean up stray geometry that may have been introduced during scanning or processing.
+    """
     components = mm.getAllComponents(mm.MeshPart(mesh))
     if len(components) <= 1:
         return
@@ -355,6 +358,9 @@ def _remove_unconnected(mesh: mm.Mesh) -> None:
 
 
 def _remove_zero_area_face(mesh: mm.Mesh) -> None:
+    """ Removes all zero-area faces from the mesh and attempts to patch resulting holes.
+    This helps clean up degenerate geometry that may have been introduced during scanning or processing.
+    """
     zero_area_faces = mm.FaceBitSet()
     zero_area_faces.resize(mesh.topology.faceSize())
     for face_id in mesh.topology.getValidFaces():
@@ -420,6 +426,7 @@ def voxelize_mesh(input_path: Path, output_path: Path) -> Path:
     # 3. Rebuild the mesh (this melts away tiny tunnels and bridges)
     fixed_mesh = mm.generalOffsetMesh(mm.MeshPart(mesh), 0.0, params)
 
+    # Shouldn't leave zero area faces, but it does
     _remove_zero_area_face(fixed_mesh)
     _remove_unconnected(fixed_mesh)
 
@@ -427,6 +434,7 @@ def voxelize_mesh(input_path: Path, output_path: Path) -> Path:
     fixed_mesh.pack()
     fixed_mesh.invalidateCaches()
 
+    # move the vertices a bit because voxelization introduces small thin triangles.
     params = mm.MeshRelaxParams()
 
     params.iterations = 3  # Number of smoothing passes
@@ -456,6 +464,11 @@ def voxelize_mesh(input_path: Path, output_path: Path) -> Path:
 
 
 def parameterize_mesh(input_path: Path, output_path: Path) -> Path:
+    """ Parameterizes the mesh based on the seam topology and applies UV texture mapping.
+    This involves patching the stem and calyx regions, saving the patched mesh, and then
+    performing UV texture mapping on the patched mesh.
+    Note: This step is really gnarly. 
+    """
     print("Voxel mesh topology")
     print_mesh_topology(input_path, b_check=False)
 
@@ -573,8 +586,8 @@ def process_meshes(
 
 
 def main() -> None:
-    root = Path("/Users/cindygrimm/PycharmProjects/data/ScannedModels")
-    scan = root / "ProsserEnvyApples"
+    from filename_fixing import ROOT_DIR
+    scan = ROOT_DIR / "ProsserEnvyApples"
     parser = argparse.ArgumentParser(description="Perform one of the operations in this file")
     parser.add_argument("input", nargs="?", type=Path, default=scan / "BlenderNoStemRebaked/Envy_001_FullRes.obj")
     parser.add_argument("output", nargs="?", type=Path, default=scan / "Voxelized/Envy_001_FullRes.obj")

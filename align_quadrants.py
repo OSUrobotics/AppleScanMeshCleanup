@@ -29,13 +29,15 @@ import argparse
 from os import path
 import json
 from pathlib import Path
+from PIL import Image
+from scipy.sparse import coo_matrix
 
 from meshlib import mrmeshnumpy as mn
 from meshlib import mrmeshpy as mm
 import numpy as np
 from filename_fixing import write_material_file
 from seam_topology import SeamTopology
-from obj_geometry read_obj, write_obj
+from obj_geometry import read_obj, write_obj
 from project_surface import SurfaceLocator, texture_map_labels
 
 
@@ -151,8 +153,6 @@ def _copy_texture(mesh_vertex_locs, mesh_face_triangles,
 
 def align_meshes(input_path: Path, output_path: Path, canonical_path: Path):
     """ Read in the mesh and align the canonical mesh with it"""
-    mesh = read_mesh_no_textures(input_path)
-    canonical_mesh = read_mesh_no_textures(canonical_path)
 
     # Read the seam topologies for both meshes
     seam_path = input_path.with_name(input_path.stem + "_seam_topology.json")
@@ -199,11 +199,10 @@ def align_meshes(input_path: Path, output_path: Path, canonical_path: Path):
     source_texture_path = input_path.with_suffix(".jpg")    
     texture_path = output_path.with_suffix(".jpg")
     # Read in the first image, create the second
-    Image source_image = 
-    # Copy the texture file over 
-    if input_path.with_suffix(".jpg").exists():
-        import shutil
-        shutil.copy(input_path.with_suffix(".jpg"), texture_path)
+    source_image = Image.open(source_texture_path)
+    target_image = Image.new("RGB", source_image.size)
+    _copy_texture(source_image, target_image, mesh_vertex_uv, mesh_face_uv_triangles)
+    target_image.save(texture_path)
 
     output_material = output_path.with_suffix(".mtl")
     write_material_file(output_material, texture_path.name)
@@ -221,7 +220,8 @@ def align_meshes(input_path: Path, output_path: Path, canonical_path: Path):
 
 
 def main() -> None:
-    root = Path("/Users/cindygrimm/PycharmProjects/data/ScannedModels")
+    from filename_fixing import ROOT_DIR
+    root = ROOT_DIR
     scan = root / "ProsserEnvyApples"
     parser = argparse.ArgumentParser(description="Align a canonical apple mesh to a normalized scan.")
     parser.add_argument("input", nargs="?", type=Path, default=scan / "CalyxRemoved/Envy_001_FullRes.obj")

@@ -8,7 +8,7 @@ import numpy as np
 from PIL import Image
 from meshlib import mrmeshnumpy as mn
 
-from MeshLabCleanup import _process_mesh, _read_mesh_no_textures, _reorient_mesh, downsample_mesh
+from MeshLabCleanup import _run_meshlab_filter_script, _read_mesh_no_textures, _reorient_mesh, downsample_mesh
 from seam_topology import SeamInfo, SeamTopology
 
 
@@ -54,7 +54,7 @@ class MeshLabTextureNameTests(unittest.TestCase):
             )
             script.write_text("<FilterScript></FilterScript>\n", encoding="utf-8")
 
-            _process_mesh(source, output, script)
+            _run_meshlab_filter_script(source, output, script)
 
             self.assertTrue(output.is_file())
             self.assertIn("map_Kd result.png", (root / "result.obj.mtl").read_text())
@@ -71,7 +71,7 @@ class MeshLabTextureNameTests(unittest.TestCase):
             source.write_text("v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n", encoding="utf-8")
             script.write_text("<FilterScript></FilterScript>\n", encoding="utf-8")
 
-            _process_mesh(source, output, script)
+            _run_meshlab_filter_script(source, output, script)
 
             self.assertTrue(output.is_file())
             self.assertFalse((root / "result.png").exists())
@@ -92,7 +92,7 @@ class MeshLabTextureNameTests(unittest.TestCase):
             )
             script.write_text("<FilterScript></FilterScript>\n")
 
-            _process_mesh(source, output, script)
+            _run_meshlab_filter_script(source, output, script)
 
             lines = output.read_text().splitlines()
             uvs = [list(map(float, line.split()[1:3])) for line in lines if line.startswith("vt ")]

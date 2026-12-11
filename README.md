@@ -7,24 +7,35 @@ Caveat: Most of this code is LLM generated (with a lot of guidance) and uses PyM
 ## Cleanup process:
 This is probably useful, regardless of if you want to use the meshes to make more of the same. RevoScan produces high density, really ugly meshes, with a lot of small tunnels and non-manifold edges and semi-janky texture map (lots of small patches). If you try to downsample this to a more reasonable size (like 5,000 faces) it produces gaps in the texture maps and dense clusters of vertices around bad areas, with big polygons elsewhere. The process here cleans up the mesh and produces a texture map in three, well defined pieces. This makes fixing the texture map a lot easier and supports extensive downsampling.
 
+## Code:
+For the most part this is one python file per operation, with some shared code. It's almost all procedural, not object-based, since it's take in a file, do something with it, then produce an output. Every step in the process moves the mesh(es) from one directory to the next. It's set up to only re-do a step if the output file is either newer than the input one or it doesn't exist. Most of the files have a main file that will process one explicit file for debugging purposes. 
+
+## Scanning:
 A note on scanning: You need to leave the stem on the apple. Otherwise, RevoScan can't align the meshes (top and side scan - see instructions below). But, because you have a stem, you have to take it out again... that's why there's one manual step to remove the stem.
 
+## Texture maps
+The original revo scans are 4096 resolution, but are usually only half full. Because the new parameterization tends to fill the space, using 2048 seems sufficient.
+
 - Scan the apples with a table-top scanner using RevoScan (or equiv)
-- Use **cleanup** to downsample and clean up mesh artifacts
-- (Manual) remove the stem, break any tunnels in the calyx, and mark the top (stem junction) and bottom (center of calyx)
-- Use Blender's baking function with smart uv mapping to fix the texture map (**bake_textures** with use_smart_uv option)
-- Use **voxelization** to create a clean mesh with spherical topology.
-- Use **parameterize** to add the stem/calyx rings and three texture seams.
--- The top and bottom charts are centered using the median of its UV vertices and uniformly scaled to a maximum radius of 0.1 (diameter 0.2), with padding from the texture edges.
+- Step 1 use **cleanup** to downsample and clean up mesh artifacts
+- (Manual - Blender) remove the stem, break any tunnels in the calyx, and mark the top (stem junction) and bottom (center of calyx) and put those locations in an applename_id.txt file
+- [Optional - but can be useful to create intermediate textured meshes] Use Blender's baking function with smart uv mapping to automatically create a texture map for the cleaned up, down sampled meshes (**bake_textures** with use_smart_uv option)
+- Step 2 use **voxelize** to create a clean mesh with spherical topology and a lot fewer vertices.
+-- This also checks the resulting topology. It should be spherical (euler 2). If it's not, there may still be tunnels in the surface (usually the calyx). Best to go back and break them open. If there are surfaces that are too close together they will sometimes also be joined in this step
+-- This creates the first version of the 'seam_topology.json' file, with the end points
+- Step 3 use **parameterize** to add the stem/calyx rings and three texture seams.
+-- This splits the mesh into three parts, a top cap that ends at the shoulders of the apple, a bottom cap that similarly ends at the lowest points of the apple bumpy bits at the bottom. The top caps are placed into circles in the upper and lower corners of the texture map.
 -- The middle of the apple is mapped to a rectangle placed diagonally in the texture map
 -- If the middle chart overlaps either the top or bottom chart, it is contracted along the cap-to-cap diagonal until it clears both the top and bottom charts, preserving triangle orientation.
--- Voxelization writes `_seam_topology.json` with the Y bounds and selected center points. Parameterization adds the top and bottom shoulder radii, calyx, stem, top, bottom, and side seam data, and six ordered UV boundary paths. The shoulder radii determine the top and bottom UV seam targets. Each seam vertex has a list of its UV coordinates, including copies on different charts; the side seam has no ring center or radius.
--- Parameterization preserves OBJ vertex order and face vertex indices, even when the input has existing UV or normal seams. The output's seam vertex IDs refer to its original OBJ vertex indices.
--- The standalone **uv_texture** entry point requires a matching `_seam_topology.json` containing both shoulder radii.
--- The mesh `_seam.ply` in the Parameterization folder marks seam vertices black and the vertices nearest the top and bottom centers, plus coloring the seam vertices unique colors.
+-- This process creates a `_seam_topology.json` file that tracks  the Y bounds and top/bottom center points (these need to be initially selected/defined by the user). It keeps the seams and which vertices belong to each of the three parts. 
+-- This produces a debugging `_seam.ply` file colored by the seams. Check that these look ok; the top and bottom vertices are marked, along with the seam (which should circle the shoulder and the calyx)
+-- The patching of the stem/splitting the calyx ring produces a debugging `_patch.ply` file. It should not have any wierd holes in it
+-- The bulk of the gnarly code is in **uv_texture**.
+-- The stem patching and calyx ring insertion are in **patch_stem_calyx_ring.py**. Not sure this stem is really necessary (it cuts out a tiny hole for the stem and patches it with a fan of vertices, and splits the calyx along a ring). The latter makes a nicer cut out when the calyx is simplified.
+- Step 4 use **normalize_uv_projection** to take the texture map created in the previous step and straighten it out into two circles and a diamond. 
 - Use **bake_textures** again (Blender's baking function w/o use-smart-uv) to re-create the texture map with the new mesh.
-- (Manual) Use Blender's texture paint (or any painting program) to clean up any holes in the texture and erase the stem 
-- Use **uv_normalization** to warp the texture maps so that the top and bottom are circles and the diagonal has straight lines. In the bottom chart the 0.05 radius is where the calyx boundary is placed. This also updates a seam JSON file.
+- Step 5 (Manual) Use Blender's texture paint (or any painting program, like Gimp) to clean up any holes in the texture and erase the stem 
+- Step 6 Use pad_textures to pad out the textures in prep for downsampling. 
 - Use **downsample_fullres** to create the cleaned up (but much smaller) mesh that should be visually identical to the original scan. This also orients the mesh along the y axis, and place the stem at the origin
 -- Some padding is also applied to the texture map so if the mesh smoothing causes seam uv coordinates to go over the boundary a bit it's ok
 -- Each output gets a companion seam file with transformed 3D points. Its seam vertex IDs, positions, and UVs describe the source mesh, not the decimated mesh; they are not remapped after downsampling. Legacy CSV seams must include top and bottom 3D points.

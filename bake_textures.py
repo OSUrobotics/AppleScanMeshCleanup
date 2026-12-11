@@ -36,12 +36,13 @@ def _projection_distance(value):
 
 
 def _blender_executable(explicit):
+    from filename_fixing import BLENDER_EXECUTABLE
     if explicit:
         executable = shutil.which(str(explicit))
     else:
         executable = shutil.which("blender")
         if not executable and sys.platform == "darwin":
-            app_executable = Path("/Applications/Blender.app/Contents/MacOS/Blender")
+            app_executable = Path(BLENDER_EXECUTABLE)
             if app_executable.is_file():
                 executable = str(app_executable)
     if not executable:
@@ -104,7 +105,9 @@ def _material_libraries(path):
 
 
 def _bake_in_blender(target, source, destination, use_smart_uv,
-                     cage_extrusion=DEFAULT_CAGE_EXTRUSION, max_ray_distance=DEFAULT_MAX_RAY_DISTANCE):
+                     cage_extrusion=DEFAULT_CAGE_EXTRUSION, 
+                     max_ray_distance=DEFAULT_MAX_RAY_DISTANCE,
+                     image_size=2048):
     import bpy
 
     print(f"Baking textures for target: {target}, source: {source}, destination: {destination}")
@@ -167,8 +170,8 @@ def _bake_in_blender(target, source, destination, use_smart_uv,
         bpy.ops.uv.smart_project()
         bpy.ops.object.mode_set(mode="OBJECT")
 
-    width = 4096
-    height = 4096
+    width = image_size
+    height = image_size
     image = bpy.data.images.new("BakedTexture", width=width, height=height, alpha=True)
     material = bpy.data.materials.new(name="BakedMaterial")
     material.use_nodes = True
@@ -197,16 +200,24 @@ def _bake_in_blender(target, source, destination, use_smart_uv,
 
 
 def _parse_args(arguments=None):
+    from filename_fixing import BLENDER_EXECUTABLE, ROOT_DIR
+
+    target_dir = ROOT_DIR / "BlenderStemRemoved"
+    source_dir = ROOT_DIR / "OriginalRevoScans"
+    destination_dir = ROOT_DIR / "BlenderNoStemRebaked"
+    apple_name = "Envy_001_fullres.obj"
+
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("target", nargs="?", default="/Users/cindygrimm/PycharmProjects/data/ScannedModels/ProsserEnvyApples/BlenderStemRemoved/Envy1NoStemHiRes.obj", type=Path, help="OBJ mesh to receive the baked texture.")
-    parser.add_argument("source", nargs="?", default="/Users/cindygrimm/PycharmProjects/data/ScannedModels/ProsserEnvyApples/OriginalRevoScans", type=Path, help="Textured OBJ mesh to bake from.")
-    parser.add_argument("destination", nargs="?", default="/Users/cindygrimm/PycharmProjects/data/ScannedModels/ProsserEnvyApples/BlenderNoStemRebaked/Envy_1_FullRes.obj", type=Path, help="Output OBJ file path.")
+    parser.add_argument("target", nargs="?", default=target_dir / apple_name, type=Path, help="OBJ mesh to receive the baked texture.")
+    parser.add_argument("source", nargs="?", default=source_dir / apple_name, type=Path, help="Textured OBJ mesh to bake from.")
+    parser.add_argument("destination", nargs="?", default=destination_dir / apple_name, type=Path, help="Output OBJ file path.")
     parser.add_argument("--use_smart_uv", action="store_true", help="Replace the target UVs using Smart UV Project.")
+    parser.add_argument("--image-size", type=int, default=2048, help="Image size for the baked textures (default: 2048).")
     parser.add_argument("--cage-extrusion", type=_projection_distance, default=DEFAULT_CAGE_EXTRUSION,
                         help="Bake cage extrusion in scene units (default: 0.25).")
     parser.add_argument("--max-ray-distance", type=_projection_distance, default=DEFAULT_MAX_RAY_DISTANCE,
                         help="Maximum bake ray distance in scene units (default: 0.35; 0 means unlimited).")
-    parser.add_argument("--blender", nargs="?", default="/Applications/Blender.app/Contents/MacOS/Blender", help="Path to the Blender executable.")
+    parser.add_argument("--blender", nargs="?", default=BLENDER_EXECUTABLE, help="Path to the Blender executable.")
     return parser.parse_args(arguments)
 
 
@@ -217,9 +228,10 @@ if __name__ == "__main__":
         print(f" Source: {args.source}")
         print(f" Destination: {args.destination}")
         _bake_in_blender(args.target, args.source, args.destination, args.use_smart_uv,
-                         args.cage_extrusion, args.max_ray_distance)
+                         args.cage_extrusion, args.max_ray_distance, args.image_size)
     else:
         args = _parse_args()
         bake_textures(input_path=args.target, output_path=args.destination, source_dir=args.source,
                       use_smart_uv=args.use_smart_uv, blender=args.blender,
-                      cage_extrusion=args.cage_extrusion, max_ray_distance=args.max_ray_distance)
+                      cage_extrusion=args.cage_extrusion, max_ray_distance=args.max_ray_distance,
+                      image_size=args.image_size)
