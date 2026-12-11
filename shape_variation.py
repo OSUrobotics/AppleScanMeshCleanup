@@ -51,6 +51,8 @@ def _mesh_paths(mesh_paths: str | Path | Iterable[str | Path]) -> list[Path]:
 
 def _save_shape_pca(pca: ShapePCA, output_path: Path) -> None:
     output_path.parent.mkdir(parents=True, exist_ok=True)
+    if pca.apple_name not in output_path.name:
+        output_path = output_path.parent / f"{pca.apple_name}_model.npz"
     with output_path.open("wb") as stream:
         np.savez_compressed(
             stream,
@@ -270,10 +272,11 @@ def generate_random_variations(
 
 
 def main() -> None:
+    from filename_fixing import ROOT_DIR
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
 
-    root_dir = "/Users/cindygrimm/PycharmProjects/data/ScannedModels/ProsserEnvyApples"
+    root_dir = ROOT_DIR
     analyze = commands.add_parser("analyze", help="Compute and save PCA shape parameters.")
     analyze.add_argument("--mesh-directory", nargs="?", default="AlignedMeshes", type=str)
     analyze.add_argument("--root-dir", nargs="?", default=root_dir, type=str)
@@ -281,7 +284,7 @@ def main() -> None:
 
     generate = commands.add_parser("generate", help="Generate random OBJ variations.")
     generate.add_argument("--root-dir", nargs="?", default=root_dir, type=str)
-    generate.add_argument("--pca-file", nargs="?", default="./DataCanonical/model.npz", type=Path)
+    generate.add_argument("--pca-file", nargs="?", default="./DataCanonical/Envy_model.npz", type=Path)
     generate.add_argument("--count", nargs="?", default=15, type=int)
     generate.add_argument("--output-dir", nargs="?", default="Variations", type=Path)
     generate.add_argument("--texture-dir", nargs="?", default="PaddedTexture", type=Path)

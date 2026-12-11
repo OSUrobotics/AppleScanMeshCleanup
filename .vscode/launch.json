@@ -54,7 +54,18 @@
             ]
         },
         {
-            "name": "Debug after voxelize bake (all)",
+            "name": "Debug Step 4 normalize uv projection (all)",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "main.py",
+            "console": "internalConsole",
+            "args": [
+                "--operation",
+                "normalize_uv_projection"
+            ]
+        },
+        {
+            "name": "Debug Step 5 after voxelize bake (all)",
             "type": "debugpy",
             "request": "launch",
             "program": "main.py",
@@ -67,6 +78,17 @@
                 "--image-size",
                 "2048"
                 
+            ]
+        },
+        {
+            "name": "Debug Step 6 pad texture map (all)",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "main.py",
+            "console": "internalConsole",
+            "args": [
+                "--operation",
+                "pad_texture_map"
             ]
         },
         {
@@ -111,28 +133,6 @@
             "args": [
                 "--operation",
                 "downsample_lowres"
-            ]
-        },
-        {
-            "name": "Debug normalize uv projection (all)",
-            "type": "debugpy",
-            "request": "launch",
-            "program": "main.py",
-            "console": "internalConsole",
-            "args": [
-                "--operation",
-                "normalize_uv_projection"
-            ]
-        },
-        {
-            "name": "Debug pad texture map (all)",
-            "type": "debugpy",
-            "request": "launch",
-            "program": "main.py",
-            "console": "internalConsole",
-            "args": [
-                "--operation",
-                "pad_texture_map"
             ]
         },
         {
@@ -222,8 +222,6 @@
             "console": "internalConsole",
             "args": [
                 "analyze",
-                "--root-dir",
-                "/Users/cindygrimm/PycharmProjects/data/ScannedModels/ProsserEnvyApples",
                 "--mesh-directory",
                 "AlignedMeshes",
                 "--output_name",
@@ -238,10 +236,8 @@
             "console": "internalConsole",
             "args": [
                 "generate",
-                "--root-dir",
-                "/Users/cindygrimm/PycharmProjects/data/ScannedModels/ProsserEnvyApples",
                 "--pca-file",
-                "./DataCanonical/model.npz",
+                "./DataCanonical/Envy_model.npz",
                 "--count",
                 "15",
                 "--output-dir",
