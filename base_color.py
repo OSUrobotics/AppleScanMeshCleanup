@@ -1,21 +1,27 @@
 """Extract a spherical base-color texture from a canonically UV-mapped OBJ.
 
-The output directory receives ``<input>_base_clusters.npz`` (spherical
-centers, RGB colors in [0, 1], and per-pixel labels) and a textured canonical
-OBJ, MTL, and PNG named ``<input>_base_coat``, plus ``<input>_variation.jpg``.
-Cluster positions are stored as colatitude/longitude in radians, separately
-from their RGB colors; position deviations are Cartesian XYZ deviations.
-Older cluster archives can still be read.
-Each unmodified detail-pyramid level is saved as ``<input>_detail_<level>.png``
-from lowest to highest resolution. Zero detail is mid-gray (128); each image
-is scaled for visualization. The corresponding source-image levels are saved
-as ``<input>_pyramid_<level>.png`` in the same resolution order.
-The input texture must use the same UV layout as the canonical map. Noise
-strengths are fractions of per-cluster standard deviations for position and
-color, and of each detail level's per-channel standard deviation for detail.
-Noise is sampled uniformly within those bounds.
-``_optimize_clusters`` can refine saved clusters against an RGB image; write
-its returned clusters to the archive to use them for subsequent rendering.
+Downsample the original texture map image and find a handful of colors that approximate that smoothed image.
+The base color function is defined on the sphere (co-latitude and longitude coordinates) as a scattered
+data interpolation. The function takes in a point on the sphere and outputs a color.
+The function itself is defined as a list of spherical locations with colors.
+
+To create the initial base color mapping, use kmeans to cluster the lat, long, r,g,b values (the lat-long values
+come from mapping the u,v coordinates in the texture map to the sphere)
+
+After kmeans run a few rounds of fmin optimization, alternating between moving the lat-long locations and adjusting
+the color values. Minimize the error between the reconstructed color and the actual down-sampled texture map.
+
+The other set of routines here create an image pyramid from the original texture image, saving the detail images.
+The bottom-most level (128x128) is further blurred a bit to create the 128x128 detail image.
+
+To reconstruct the texture map, create the base color image (128x128) then upsample, adding the detail image back
+in again.
+
+Noise in this process can be added in two ways: Adding noise to the locations and/or colors of the base color function
+and adding noise to the detail image
+
+Since the only part of this that's really slow is the base color function creation, that is the only part that is
+pre-computed and stored.
 """
 
 from typing import NamedTuple
@@ -33,11 +39,13 @@ import warnings
 from PIL import Image, ImageFilter
 from filename_fixing import write_material_file
 from obj_geometry import read_obj, read_texture, write_obj
-from uv_texture import texture_map_labels.circle_centers, texture_map_labels.circle_radii
-from fix_texture_maps import light_weight_pad   
+from pad_texture_maps import light_weight_pad
+from project_surface import texure_map_labels   
 
 
 def example_usage():
+    """" This is the general format for a co-lat/long parameterization/interpolation function - just keeping here
+    for reference"""
     # 1. Generate 200 random scattered points on the sphere
     rng = np.random.default_rng(42)
     theta = rng.uniform(0.05, np.pi - 0.05, 200)
@@ -82,8 +90,8 @@ def cartesian_to_spherical(x, y, z):
 
 def _sphere_map(canonical_path: Path, size: int | None = None):
     """Load project_surface's longitude/raw-y colatitude map and its UV mask.
-
-    A size selects the stored ``<stem>_<size>_uv_map.npy`` variant."""
+    These are pre-computed in project_surface and stored in DataCanonical in the source code repository
+    The size selects the stored ``<stem>_<size>_uv_map.npy`` variant."""
     suffix = "" if size is None else f"_{size}"
     mapping_path = canonical_path.with_name(f"{canonical_path.stem}{suffix}_uv_map.npy")
     mapping = np.load(mapping_path, allow_pickle=False)
@@ -365,7 +373,7 @@ def _spline_colors(clusters: BaseClusters, lat: np.ndarray, lon: np.ndarray,
     return result
 
 
-def create_base_coat_image(input_path: Path, output_path: Path, canonical_path: Path,
+def create_base_coat_image(input_path: Path, canonical_path: Path,
                            image_size: int, noise_pos: float = 0.0, noise_color: float = 0.0,
                            rng: np.random.Generator | None = None) -> np.ndarray:
     """Fit spherical RGB splines, optionally perturbing each saved cluster center."""
@@ -429,7 +437,7 @@ def create_base_coat_image(input_path: Path, output_path: Path, canonical_path: 
 
 def create_base_coat(input_path: Path, output_path: Path, canonical_path: Path, image_size: int):
     """Write the base-coat image and a textured copy of the canonical mesh."""
-    result = create_base_coat_image(input_path, output_path, canonical_path, image_size)
+    result = create_base_coat_image(input_path, canonical_path, image_size)
     stem = f"{input_path.stem}_base_coat"
     image_path = output_path / f"{stem}.png"
     material_path = output_path / f"{stem}.mtl"
@@ -578,10 +586,10 @@ def create_variation(input_path: Path, output_path: Path, image_size_start: int 
     rng = np.random.default_rng()
     base_clusters = BaseClusters.read(_cluster_path(input_path))
     if noise_pos or noise_color:
-        final_image = create_base_coat_image(input_path, output_path, canonical_path, image_size_start,
+        final_image = create_base_coat_image(input_path, canonical_path, image_size_start,
                                              noise_pos, noise_color, rng).astype(np.float32)
     else:
-        base_coat = create_base_coat_image(input_path, output_path, canonical_path, image_size_start)
+        base_coat = create_base_coat_image(input_path, canonical_path, image_size_start)
         final_image = base_coat.astype(np.float32)
     for level, detail in enumerate(detail_pyramid):
         scale = max(abs(float(detail.min())), abs(float(detail.max())))

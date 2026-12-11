@@ -30,19 +30,53 @@ class TextureMapLabels:
         # The variables storing the circle centers, radii, and diamond corners
         self.n_pixels_pad = 3
         self.padding: float = self.n_pixels_pad / 2048.0  # 3 pixels at the highest resolution
-        # The length between the corner and the diagonal edge
-        diag_edge_len = 2.0 - np.sqrt(2) / 4.0
-        self.circle_radii = diag_edge_len - 2.0 * self.padding
-        self.calyx_radii = 0.5 * self.circle_radii
-        self.circle_centers = np.array([[1.0 - diag_edge_len - self.padding, diag_edge_len + self.padding],
-                                        [diag_edge_len + self.padding, 1.0 - diag_edge_len - self.padding]])
         self.diamond_corners = np.array([[0.5, self.padding], 
                                          [1.0 - self.padding, 0.5], 
                                          [0.5, 1.0 - self.padding], 
                                          [self.padding, 0.5]])
+        edge_mid_pt = 0.5 * (self.diamond_corners[3, :] + self.diamond_corners[0, :])
+        len_to_corner = np.linalg.norm(edge_mid_pt)
+        self.circle_radii = 0.375 * len_to_corner - 2.0 * self.padding
+        self.calyx_radii = 0.5 * self.circle_radii
+        # The length between the corner and the diagonal edge
+        cc = 0.4 * len_to_corner
+        self.circle_centers = np.array([[1.0 - cc - self.padding, cc + self.padding],
+                                        [cc + self.padding, 1.0 - cc - self.padding]])
+
         self.tex_map_size = 2048
 
     def get_mask_inside(self, img_size: int, n_pixel_offset: int) -> np.ndarray:
+        """Return a boolean mask indicating which UV coordinates are inside the diamond and circle regions
+        @img_size: The size of the image (assumed square)
+        @n_pixel_offset: The number of pixels to offset the mask boundaries
+        """
+        mask = np.zeros((img_size, img_size), dtype=bool)
+        # Check circles
+        offset = n_pixel_offset / img_size
+        # get a mask of all pixels inside the circles or the diamond
+        mask = np.zeros((img_size, img_size), dtype=bool)
+        # Create an numpy of the size of the image with x,y coordinates of each pixel
+        xv, yv = np.meshgrid(np.linspace(0, 1.0, img_size), np.linspace(0, 1.0, img_size))
+        # All pixels within 
+        top_circle_x = xv - texture_map_labels.circle_centers[0, 0]
+        top_circle_y = yv - texture_map_labels.circle_centers[0, 1]
+        top_circle_radius = np.sqrt(top_circle_x ** 2 + top_circle_y ** 2)
+        inside_top_circle = top_circle_radius < texture_map_labels.circle_radii + offset
+
+        bottom_circle_x = xv - texture_map_labels.circle_centers[1, 0]
+        bottom_circle_y = yv - texture_map_labels.circle_centers[1, 1]
+        bottom_circle_radius = np.sqrt(bottom_circle_x ** 2 + bottom_circle_y ** 2)
+        inside_bottom_circle = bottom_circle_radius < texture_map_labels.circle_radii + offset
+
+        # Rotate the diamond back and scale and check within 0 to 1
+        x_square, y_square = self.map_diamond_to_square(xv, yv)
+
+        inside_diamond = np.abs(x_square - 0.5) < 0.5 + offset
+        inside_diamond &= np.abs(y_square - 0.5) < 0.5 + offset
+        mask = inside_top_circle | inside_bottom_circle | inside_diamond
+        return mask
+    
+    def get_mask_outside(self, img_size: int, n_pixel_offset: int) -> np.ndarray:
         """Return a boolean mask indicating which UV coordinates are inside the diamond and circle regions
         @img_size: The size of the image (assumed square)
         @n_pixel_offset: The number of pixels to offset the mask boundaries
@@ -56,20 +90,24 @@ class TextureMapLabels:
         # Create an numpy of the size of the image with x,y coordinates of each pixel
         xv, yv = np.meshgrid(np.linspace(0, 1.0, img_size), np.linspace(0, 1.0, img_size))
         # All pixels within 
-        inside_top_circle = (xv - texture_map_labels.circle_centers[0, 0][0][0])**2 + (yv - texture_map_labels.circle_centers[0, 0][0][1])**2 < texture_map_labels.circle_radii**2 - pix_width
-        inside_bottom_circle = (xv - texture_map_labels.circle_centers[1, 0][0][0])**2 + (yv - texture_map_labels.circle_centers[1, 0][0][1])**2 < texture_map_labels.circle_radii**2 - pix_width
-        outside_top_circle = (xv - texture_map_labels.circle_centers[0, 0][0][0])**2 + (yv - texture_map_labels.circle_centers[0, 0][0][1])**2 >= texture_map_labels.circle_radii**2 + offset + pix_width
-        outside_bottom_circle = (xv - texture_map_labels.circle_centers[1, 0][0][0])**2 + (yv - texture_map_labels.circle_centers[1, 0][0][1])**2 >= texture_map_labels.circle_radii**2 + offset + pix_width
+        top_circle_x = xv - texture_map_labels.circle_centers[0, 0]
+        top_circle_y = yv - texture_map_labels.circle_centers[0, 1]
+        top_circle_radius = np.sqrt(top_circle_x ** 2 + top_circle_y ** 2)
+        outside_top_circle = top_circle_radius < texture_map_labels.circle_radii + offset
+
+        bottom_circle_x = xv - texture_map_labels.circle_centers[1, 0]
+        bottom_circle_y = yv - texture_map_labels.circle_centers[1, 1]
+        bottom_circle_radius = np.sqrt(bottom_circle_x ** 2 + bottom_circle_y ** 2)
+        outside_bottom_circle = bottom_circle_radius < texture_map_labels.circle_radii + offset
+
         # Rotate the diamond back and scale and check within 0 to 1
         x_square, y_square = self.map_diamond_to_square(xv, yv)
 
-        diag_edge_length = np.sqrt(0.5**2 + 0.5**2) * 0.5
-        inside_diamond = np.abs(x_square) < diag_edge_length - offset - pix_width
-        inside_diamond &= np.abs(y_square) < diag_edge_length - offset - pix_width
-        outside_diamond = np.abs(x_square) >= diag_edge_length + offset + pix_width
-        outside_diamond |= np.abs(y_square) >= diag_edge_length + offset + pix_width
-        outside = outside_top_circle & outside_bottom_circle & outside_diamond
-        mask = inside_top_circle | inside_bottom_circle | inside_diamond | outside
+        outside_diamond = np.abs(x_square - 0.5) <= 0.5 + offset
+        outside_diamond &= np.abs(y_square - 0.5) <= 0.5 + offset
+        outside = outside_top_circle | outside_bottom_circle  | outside_diamond
+        mask_inside = self.get_mask_inside(img_size=img_size, n_pixel_offset=0)
+        mask = outside &~ mask_inside
         return mask
     
     def get_mask_inside_coords(self, img_size: int, n_pixel_offset: int):
@@ -79,7 +117,7 @@ class TextureMapLabels:
     
     def get_mask_outside_coords(self, img_size: int, n_pixel_offset: int):
         # Get the i, j indices of the pixels that are outside the mask
-        outside_indices = np.argwhere(~self.get_mask_inside(img_size, n_pixel_offset))
+        outside_indices = np.argwhere(self.get_mask_outside(img_size, n_pixel_offset))
         return outside_indices
 
     def map_square_to_diamond(self, x: float | np.ndarray, y: float | np.ndarray) -> tuple[float | np.ndarray, float | np.ndarray]:
@@ -614,6 +652,13 @@ def main() -> None:
     x_back, y_back = texture_map_labels.map_diamond_to_square(x_diamond, y_diamond)
     assert(np.allclose(x_back, x_square))
     assert(np.allclose(y_back, y_square))
+
+    from PIL import Image
+    inside_mask = texture_map_labels.get_mask_inside(img_size=256, n_pixel_offset=0).astype(np.uint8) * 255
+    Image.fromarray(inside_mask).save("./DataCanonical/debug_inside_mask.png")
+
+    outside_mask = texture_map_labels.get_mask_outside(img_size=256, n_pixel_offset=5).astype(np.uint8) * 255
+    Image.fromarray(outside_mask).save("./DataCanonical/debug_outside_mask.png")
 
 
 if __name__ == "__main__":

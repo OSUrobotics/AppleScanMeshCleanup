@@ -38,7 +38,7 @@ from bake_textures import (
 from align_quadrants import align_meshes
 
 from normalize_uv_projection import normalize_uv_projection
-from fix_texture_maps import expand_texture_map
+from pad_texture_maps import expand_texture_map
 
 from remove_calyx import cutout_calyx_and_save
 from remove_calyx_and_patch import remove_calyx_and_save

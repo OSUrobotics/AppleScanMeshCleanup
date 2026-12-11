@@ -1,14 +1,19 @@
-"""Patch a clean ring into the stem and mark out the calyx region.."""
+"""Patch a clean ring into the stem and mark out the calyx region.
+This code is really ugly. Not entirely sure it's necessary, but it makes cutting out
+the calyx region easier/creates a clean circle
+See remove_calyx_and_patch.py (removing and patching)
+See remove_calyx.py (removes the calyx and stores it as it's own mesh) 
+
+TODO: At some point, patch in a calyx geometry to the variations created
+in shape_variations.py"""
 
 import argparse
 import json
-import math
 from pathlib import Path
 
 import numpy as np
 from meshlib import mrmeshnumpy as mn
 from meshlib import mrmeshpy as mm
-from PIL import Image
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 from scipy.sparse.linalg import spsolve
@@ -413,7 +418,6 @@ def _add_calyx_ring(mesh: mm.Mesh, seam_topology: SeamTopology, center: np.ndarr
                                                                          faces=faces, 
                                                                          center=center, 
                                                                          radius=outer_calyx, height=max_y_dist * 1.1)
-
     if b_do_debug:
         vs_color = [(in_calyx, mm.Color(0, 255, 0, 255))]
         edge_vs = []

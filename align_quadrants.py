@@ -13,8 +13,14 @@ To create the patches:
 The alignment assumes that both the canonical mesh sphere and the input mesh have their texture maps defined as given
 in the TextureMapLabels class (see make_mesh_canonical.py and normalize_uv_projection.py). 
 
-The initial correspondence is defined by mapping 
-When reading in the meshes read in just the vertices and the faces, ignoring any duplicate vertices or other attributes.
+The initial correspondence is defined by mapping each vertex in the canonical apple to a mesh vertex by finding the
+closest vertex in texture map space. 
+
+After the initial mapping, the alignment is refined by moving each canonical vertex to the center of its neighbors (leaving
+the pole vertices in place) then re-projecting the vertices onto the original mesh.
+
+After the alignment is complete, the texture map is re-sampled by mapping each pixel in the canonical texture map to
+the aligned surface then grabbing the original mesh's texture pixel from there.
 """
 
 
@@ -24,189 +30,13 @@ from os import path
 import json
 from pathlib import Path
 
-from scipy.sparse import coo_matrix, csc_array
-from scipy.sparse.linalg import spsolve
-
-
 from meshlib import mrmeshnumpy as mn
 from meshlib import mrmeshpy as mm
 import numpy as np
-from MeshLabCleanup import color_mesh_by_seams
-from base_color import _sphere_map
 from filename_fixing import write_material_file
 from seam_topology import SeamTopology
-from uv_texture import _geodesic
-from obj_geometry import create_adjacency_structure, read_mesh_no_textures, read_obj, write_obj
-from projection_routines import place_in_circle, place_in_square, label_vs_and_fs
-from normalize_uv_projection import _warp_texture
-from project_surface import SurfaceLocator
-
-
-def _define_quadrant(mesh: mm.Mesh, edge_adjacency, seam_vertices: list[int], center_vertex: int):
-    """ Using the graph adjacency do a breadth first search starting from the center vertex to define each quadrant patch. 
-    The search should stop when it reaches the seam vertices. Return the list of vertices that belong to the each quadrant patch. """
-    from collections import deque
-    
-    visited = set()
-    queue = deque([center_vertex])
-    cap_vertices = []
-
-    while queue:
-        v = queue.popleft()
-        if v in visited:
-            continue
-        visited.add(v)
-        if v in seam_vertices:
-            continue
-        cap_vertices.append(v)
-        for neighbor, _ in edge_adjacency[v]:
-            if neighbor not in visited:
-                queue.append(neighbor)
-
-    return cap_vertices
-
-
-def _define_second_side_seam(mesh: mm.Mesh, seam_vertices: list[int], start_vertex: int, end_vertex: int):
-    """ Using the graph adjacency do a breadth first search starting from the start vertex to define the second side seam patch. 
-    The search should continue until it reaches the end vertex or a seam vertex, but should not cross a seam vertex. Return the list of vertices that belong to the second side seam patch. """
-    edge_adjacency = create_adjacency_structure(mesh, no_cross_vs=set())
-    seam_vertices = set(seam_vertices)
-    if start_vertex in seam_vertices:
-        seam_vertices.remove(start_vertex)
-    if end_vertex in seam_vertices:
-        seam_vertices.remove(end_vertex)
-    get_seam = _geodesic(adjacency=edge_adjacency, v1=start_vertex, v2=end_vertex, no_cross_vs=seam_vertices)
-    
-    return edge_adjacency, get_seam[0]
-
-
-def _project_patches(mesh: mm.Mesh, seam_topology: SeamTopology, face_vertex_ids: list[list[int]]):
-    """ Define the new seam, then project each of the four patches onto the plane. """
-
-    # Top and bottom seams
-    top_seam_vs = seam_topology.seams["top"].vertex_ids
-    bottom_seam_vs = seam_topology.seams["bottom"].vertex_ids
-
-    # Label vertices and faces into calyx, top, and middle regions based on the original UVs and faces
-    # Note that vertices will show up in multiple regions if they are shared across faces
-    labels = label_vs_and_fs(mesh=mesh, seam_topology=seam_topology)
-    bottom_vs, bottom_fs, top_vs, top_fs, middle_vs, middle_fs, bottom_vid, edge_adjacency = labels
-
-    v_id = mm.VertId(seam_topology.bottom_vertex)
-
-    adjacent_faces = []
-
-    # Iterate over all outgoing half-edges originating at v_id
-    for edge in mm.orgRing(mesh.topology, v_id):
-        face = mesh.topology.left(edge)
-        # Check if valid (boundary edges may not have a left face)
-        if face.valid():
-            adjacent_faces.append(face)
-            assert(face.get() in bottom_fs)
-
-    # Extract integer indices if needed
-    face_indices = [f.get() for f in adjacent_faces]
-    for f in bottom_fs:
-        for v in face_vertex_ids[f]:
-            if v == seam_topology.bottom_vertex:
-                print(f"Found bottom vertex in face {f}: {v}")
-
-    # Now project the top and bottom caps to circles and the side patches to squares
-    top_circle = place_in_circle(mesh=mesh, 
-                                 edge_adjacency=edge_adjacency, 
-                                 boundary_vs=top_seam_vs, 
-                                 inside_vs=top_vs, 
-                                 center=seam_topology.top_vertex,
-                                 radius=1.0)
-    bottom_circle = place_in_circle(mesh=mesh, 
-                                    edge_adjacency=edge_adjacency, 
-                                    boundary_vs=bottom_seam_vs, 
-                                    inside_vs=bottom_vs, 
-                                    center=bottom_vid,
-                                    radius=1.0)
-    corners = np.array([(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)])
-    side_patch = place_in_square(mesh=mesh,
-                                 seam_topology=seam_topology,
-                                 face_vertex_indices=face_vertex_ids,
-                                 edge_adjacency=edge_adjacency,
-                                 inside_vs=middle_vs,
-                                 corners=corners)
-
-    return (top_circle, top_fs), \
-           (bottom_circle, bottom_fs), \
-           (side_patch, middle_fs)
-
-
-def _place_vertices(mesh: mm.Mesh, 
-                    mesh_vertex_uv: np.array,
-                    mesh_faces: list[list[int]],
-                    mesh_faces_uv: list[list[int]],
-                    mesh_patches: tuple[dict, list[int]],
-                    canonical_mesh: mm.Mesh, 
-                    canonical_vertex_uv: np.array,
-                    canonical_faces: list[list[int]],
-                    canonical_faces_uv: list[list[int]],
-                    canonical_patches: tuple[np.array, dict, list[int]],
-                    which_patch):
-    # For each patch, figure out which vertex the canonical mesh vertx is closest to in the
-    #. plane and set it to that vertex. The mesh is dense enough that there's no point in doing
-    # barycentric projection would be overkill.
-    mesh_patch_data, mesh_patch_faces = mesh_patches[0], mesh_patches[1]
-    mesh_locs = mesh_patch_data[0]
-    mesh_map_row_to_vid = mesh_patch_data[2]
-    mesh_bdry_list = mesh_patch_data[3]
-    mesh_inside_vs = mesh_patch_data[4]
-
-    canonical_patch_data, canonical_patch_faces = canonical_patches[0], canonical_patches[1]
-    canonical_locs = canonical_patch_data[0]
-    canonical_map_row_to_vid = canonical_patch_data[2]
-    canonical_bdry_list = canonical_patch_data[3]
-    canonical_inside_vs = canonical_patch_data[4]
-
-    # Map the vertex id to the uv id for the mesh patch via the faces
-    map_uv_vs_mesh = {}
-    for face_id in mesh_patch_faces:
-        for vid, uv_id in zip(mesh_faces[face_id], mesh_faces_uv[face_id]):
-            map_uv_vs_mesh[vid] = uv_id
-
-    # Map the vertex id to the uv id for the canonical mesh patch
-    map_uv_vs_canonical = {}
-    for face_id in canonical_patch_faces:
-        for vid, uv_id in zip(canonical_faces[face_id], canonical_faces_uv[face_id]):
-            map_uv_vs_canonical[vid] = uv_id
-
-    # Check that all the vertices in the face patch are in the map row to index mapping
-    n_inside = len(mesh_inside_vs)
-    inside_start = len(mesh_map_row_to_vid) - n_inside
-    for indx, loc in enumerate(canonical_locs):
-        # Figure out which of the mesh_locs the loc is closest to
-        x_dist = mesh_locs[:, 0] - loc[0]
-        y_dist = mesh_locs[:, 1] - loc[1]
-        dist = x_dist**2 + y_dist**2
-        which_vid_on_canonical = canonical_map_row_to_vid[indx]
-        which_row_indx = np.argmin(dist)
-        which_vid_on_mesh = mesh_map_row_to_vid[which_row_indx]
-        loc_on_mesh = mesh.points[mm.VertId(which_vid_on_mesh)]
-        new_loc = mm.Vector3f(loc_on_mesh[0], loc_on_mesh[1], loc_on_mesh[2])
-        canonical_mesh.points[mm.VertId(which_vid_on_canonical)] = new_loc  
-
-        # boundary vs should go to boundary uvs
-        # Cheating a bit here - the boundary vertices are in the first part of the list
-        if which_vid_on_canonical in canonical_bdry_list:
-            dist[inside_start:] = np.inf
-        which_row_indx = np.argmin(dist)
-        which_vid_on_mesh = mesh_map_row_to_vid[which_row_indx]
-
-        mesh_uv_vid = map_uv_vs_mesh[which_vid_on_mesh]
-        uv_loc = mesh_vertex_uv[mesh_uv_vid]
-        if which_patch == "middle":
-            uv_loc[0] = loc[0]
-            uv_loc[1] = loc[1]
-            continue
-        canonical_uv_vid = map_uv_vs_canonical[which_vid_on_canonical]
-        canonical_vertex_uv[canonical_uv_vid] = uv_loc
-
-    canonical_mesh.invalidateCaches()
+from obj_geometry read_obj, write_obj
+from project_surface import SurfaceLocator, texture_map_labels
 
 
 def _place_vertices_uv(mesh: mm.Mesh, 
@@ -217,6 +47,9 @@ def _place_vertices_uv(mesh: mm.Mesh,
                         canonical_vertex_uv: np.array,
                         canonical_faces: list[list[int]],
                         canonical_faces_uv: list[list[int]]):
+    """ find the closest uv coordinate in mesh for each vertex in the canonical mesh
+    Only trick part is that the seam vertices can lie on one or more boundaries; but it doesn't matter which
+    uv vertex is picked because the 3D location is the same on the seams"""
     # Map the vertex id to the uv id for the mesh patch via the faces
     map_uv_vs_mesh = {}
     for indx, face_vid in enumerate(mesh_faces):
@@ -246,51 +79,8 @@ def _place_vertices_uv(mesh: mm.Mesh,
     canonical_mesh.invalidateCaches()
 
 
-
-def _copy_texture(texture_path: Path, 
-                  topology: SeamTopology,
-                  vertex_uv_in_mesh: np.array, 
-                  vertex_uv_in_canonical: np.array, 
-                  face_uv_triangles: np.array, 
-                  output_texture: Path):
-    # Do the actual texture copy
-    f_failed = _warp_texture(texture_path=texture_path, 
-                             output_texture=output_texture, 
-                             original_uvs=vertex_uv_in_mesh, 
-                             normalized_uvs=vertex_uv_in_canonical, 
-                             faces=face_uv_triangles)
-    vt_count = [[] for _ in range(len(vertex_uv_in_canonical))]
-    for face in face_uv_triangles:
-        for vt_id in face:
-            vt_count[vt_id].append(face)
-    if f_failed:
-        for face in f_failed:
-            if face in topology.face_lists["top"]:
-                print(f"Face {face} is in top face list")
-            if face in topology.face_lists["bottom"]:
-                print(f"Face {face} is in bottom face list")
-            if face in topology.face_lists["middle"]:
-                print(f"Face {face} is in middle face list")
-            if face in topology.face_lists["left_side_seam"]:
-                print(f"Face {face} is in left side seam face list")
-            if face in topology.face_lists["right_side_seam"]:
-                print(f"Face {face} is in right side seam face list")
-                """
-            for vid, v_t_id in zip(face_triangles[face], face_uv_triangles[face]):
-                uv_loc = vertex_uv_in_canonical[v_t_id]
-                print(f" Failed vertex {vid} with UV {v_t_id} {float(uv_loc[0]), float(uv_loc[1])}")
-                if vid in topology.seams["top"].vertex_ids:
-                    print(f" Vertex {vid} is in top seam")
-                if vid in topology.seams["bottom"].vertex_ids:
-                    print(f" Vertex {vid} is in bottom seam")
-                if vid in topology.seams["side"].vertex_ids:
-                    print(f" Vertex {vid} is in side seam")
-                    """
-        print(f"Failed to warp {len(f_failed)} faces: {f_failed}")
-
-
 def _refine_fit(mesh_vertex_locs, mesh_face_triangles, canonical_vertex_locs, canonical_face_triangles, poles: list[int]):
-    """Average neighbors and project each free vertex onto its scan half."""
+    """Average neighbors and project each free vertex back onto the original mesh."""
 
     locator = SurfaceLocator(mesh_vertex_locs, mesh_face_triangles)
     edges = np.concatenate((canonical_face_triangles[:, [0, 1]], canonical_face_triangles[:, [1, 2]], canonical_face_triangles[:, [2, 0]]))
@@ -326,26 +116,44 @@ def _refine_fit(mesh_vertex_locs, mesh_face_triangles, canonical_vertex_locs, ca
 
 
 def _copy_texture(mesh_vertex_locs, mesh_face_triangles, 
+                  mesh_uv_locs, mesh_uv_triangles,
                   img_original: np.ndarray, img_target: np.ndarray, 
                   canonical_path: Path,
-                  canonical_uv_mappingcanonical_vertex_locs, canonical_face_triangles, poles: list[int]):
-    """Average neighbors and project each free vertex onto its scan half."""
+                  canonical_vertex_locs, 
+                  canonical_face_triangles):
+    """For each pixel in the canonical texture map, get it's barycentric coords wrt the face it lies in, use
+    this to calculate the 3D location on the mesh, then use THAT location to find the corresponding face and bary
+    coords the point lies in on the original mesh. Use that face id and bary coords to grab a pixel"""
 
     # For figuring out which face on the original mesh the point lies in.
     locator = SurfaceLocator(mesh_vertex_locs, mesh_face_triangles)
 
     # For mapping from a pixel coordinate in the canonical mesh to a point on the canonical mesh, morphed to match the original mesh
-    mapping_path = canonical_path.with_name(f"{canonical_path.stem}_{img_original.shape[0]}_uv_map.npy")
-    mapping = np.load(mapping_path, allow_pickle=False)
+    face_id_path = canonical_path.with_name(f"{canonical_path.stem}_{img_original.shape[0]}_face_id.npy")
+    face_ids = np.load(face_id_path, allow_pickle=False)
+    face_bary_path = canonical_path.with_name(f"{canonical_path.stem}_{img_original.shape[0]}_face_barycoords.npy")
+    face_bary_coords = np.load(face_bary_path, allow_pickle=False)
+
     # Map each pixel in the canonical image to a point on the canonical mesh
-
-
+    canonical_triangles = canonical_vertex_locs[canonical_face_triangles]
+    uv_triangles = mesh_uv_locs[mesh_uv_triangles]
+    for x in img_target.shape[0]:
+        for y  in img_target.shape[1]:
+            fid = face_ids[x, y]
+            barys = face_bary_coords[x, y]
+            point_3d = barys @ canonical_triangles[fid]
+            mesh_face_id, mesh_barys, _ = locator.locate(point_3d)
+            uv_loc = mesh_barys @ uv_triangles[mesh_face_id]
+            u = uv_loc[0] * img_original.shape[0]
+            v = uv_loc[1] * img_original.shape[1]
+            img_target[x, y] = img_original[u, v]
 
 
 def align_meshes(input_path: Path, output_path: Path, canonical_path: Path):
-    """ Read in the meshes (no uv coordinates) and the seam topologies then patch each"""
+    """ Read in the mesh and align the canonical mesh with it"""
     mesh = read_mesh_no_textures(input_path)
     canonical_mesh = read_mesh_no_textures(canonical_path)
+
     # Read the seam topologies for both meshes
     seam_path = input_path.with_name(input_path.stem + "_seam_topology.json")
     with seam_path.open(encoding="utf-8") as stream:
@@ -371,8 +179,6 @@ def align_meshes(input_path: Path, output_path: Path, canonical_path: Path):
     canonical_mesh = mn.meshFromFacesVerts(
         face_triangles.astype(np.int32), vertex_loc.astype(np.float32), duplicateNonManifoldVertices=False
     )
-    # canonical_mesh_projected = _project_patches(mesh=canonical_mesh, seam_topology=canonical_topology, face_vertex_ids=face_triangles)
-    patch = ("top", "bottom", "middle")
 
     _place_vertices_uv(mesh=mesh,
                         mesh_vertex_uv=mesh_vertex_uv, 
@@ -389,8 +195,11 @@ def align_meshes(input_path: Path, output_path: Path, canonical_path: Path):
                                             canonical_vertex_locs=mn.getNumpyVerts(canonical_mesh),
                                             canonical_face_triangles=face_triangles,
                                             poles = [canonical_topology.top_vertex, canonical_topology.bottom_vertex])
-    
+
+    source_texture_path = input_path.with_suffix(".jpg")    
     texture_path = output_path.with_suffix(".jpg")
+    # Read in the first image, create the second
+    Image source_image = 
     # Copy the texture file over 
     if input_path.with_suffix(".jpg").exists():
         import shutil
