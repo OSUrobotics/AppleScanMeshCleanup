@@ -1,6 +1,6 @@
-"""Read OBJ geometry without splitting vertices at UV or normal seams."""
+"""Read/write OBJ geometry without splitting vertices at UV or normal seams.
+Also has methods to extract adjacency structures from mesh"""
 
-from collections.abc import Iterable
 from pathlib import Path
 import shlex
 
@@ -11,6 +11,7 @@ import numpy as np
 
 
 def read_obj(input_path: Path):
+    """ Read the obj file by hand, pulling out the vertex locations, texture coords, and normals"""
     lines = input_path.read_text(encoding="utf-8").splitlines()
     # These are x,y,z or u,v coordinates
     vert_locs = []

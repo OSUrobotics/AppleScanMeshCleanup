@@ -5,28 +5,20 @@
    """
 
 import argparse
-import collections
-import csv
-import json
-import math
-import warnings
 from pathlib import Path
 
 import numpy as np
-from scipy.sparse import coo_matrix, diags
-from scipy.sparse.linalg import spsolve
 from scipy.spatial import cKDTree
-from scipy.spatial.transform import Rotation
-from base_color import cartesian_to_spherical
-from filename_fixing import _apple_name_base
-from obj_geometry import create_adjacency_structure, read_obj, read_texture
-from seam_topology import SeamTopology
 from PIL import Image
-from uv_texture import texture_map_labels.padding, _CAP_CENTERS, texture_map_labels.circle_radii
+
+from base_color import cartesian_to_spherical
+from obj_geometry import read_obj
+from projection_routines import texture_map_labels
 
 
 class SurfaceLocator:
-    """Project points to nearby triangles on the corresponding fitted chart."""
+    """Project points onto the mesh.
+    Returns projected point and face id and barycentric coordinates"""
 
     def __init__(self, vertex_locs, face_vids):
         self.triangles = vertex_locs[face_vids]
@@ -82,52 +74,32 @@ def project_all_pixels_to_surface(vertex_locs,
                                   face_vids,
                                   face_uv_vids, 
                                   image_size: int):
+    """ For the canonical mesh, pre-compute/save a mapping from each pixel in the
+    texture map to a lat/long on the sphere and a face id plus barycoords.
+    Used in creating the texture variations"""
     locator = SurfaceLocator(vertex_uvs, face_uv_vids)
     # triangle points in 3D
     triangles = vertex_locs[face_vids]
 
-    pts_to_try = ([np.array([0.5, 0.0]), 
-                   np.array([1.0, 0.5]), 
-                   np.array([0.995, 0.1]), 
-                   np.array([0.801, 0.1]), 
-                   np.array([0.745, 0.25])])
-    for pt in pts_to_try:
-        tri_id, weights, projected = locator.locate(pt)
-        point_corner = weights @ triangles[tri_id]
-        print(f"Point corner for {pt}: {point_corner} weights {weights}")
-
-    # Skip pixels that are not in the circles at the top or bottom or in the diamond in the middle
-    def in_valid_region(u, v):
-        for circ_center in _CAP_CENTERS:
-            if (u - circ_center[0]) ** 2 + (v - circ_center[1]) ** 2 <= 1.05 * texture_map_labels.circle_radii ** 2:
-                return 1
-        
-        # Middle diamond
-        if abs(u - 0.5) + abs(v - 0.5) <= 0.51:
-            return 2
-        return 0
+    inside_coords = texture_map_labels.get_mask_inside_coords(img_size=image_size, n_pixel_offset=2)
 
     # Save polar coordinates ( Colatitude \(\theta \in [0, \pi]\) and longitude \(\phi \in [0, 2\pi]\) in radians.)
     uv_map = np.zeros((image_size, image_size, 3))
-    face_id_map = np.zeros((image_size, image_size), dtype=int)
+    face_id_map = np.zeros((image_size, image_size), dtype=int) - 1
     face_barycoords_map = np.zeros((image_size, image_size, 3))
-    for i in range(image_size):
-        for j in range(image_size):
-            u = i / (image_size - 1)
-            v = j / (image_size - 1)
-            region = in_valid_region(u, v)
-            uv_map[image_size - j - 1, i, 0] = 0
-            if region == 0:
-                continue
-            point = np.array([u, v])
-            tri_id, weights, projected = locator.locate(point)
-            # Reconstruct the 3D point on the sphere
-            point_3d = weights @ triangles[tri_id]
-            theta, phi = cartesian_to_spherical(*point_3d)
-            uv_map[image_size - j - 1, i, 0] = theta
-            uv_map[image_size - j - 1, i, 1] = phi
-            face_id_map[image_size - j - 1, i] = tri_id
-            face_barycoords_map[image_size - j - 1, i, :] = weights
+    for pix in inside_coords:
+        u = pix[0] / (image_size - 1)
+        v = pix[1] / (image_size - 1)
+
+        point = np.array([u, v])
+        tri_id, weights, projected = locator.locate(point)
+        # Reconstruct the 3D point on the sphere
+        point_3d = weights @ triangles[tri_id]
+        theta, phi = cartesian_to_spherical(*point_3d)
+        uv_map[image_size - pix[1] - 1, pix[0], 0] = theta
+        uv_map[image_size - pix[1] - 1, pix[0], 1] = phi
+        face_id_map[image_size - pix[1] - 1, pix[0]] = tri_id
+        face_barycoords_map[image_size - pix[1] - 1, pix[0], :] = weights
     return uv_map, face_id_map, face_barycoords_map
 
 
@@ -156,8 +128,7 @@ def generate_uv_map(input_file: Path, image_size: int = 512):
     hsv_image[..., 1] = uv_map[..., 1] / np.pi        # Saturation from phi
     hsv_image[..., 2] = 1.0                           # Value
     rgb_image = (np.array(Image.fromarray((hsv_image * 255).astype(np.uint8), mode="HSV").convert("RGB")) / 255.0)
-    # Flip in x
-    #rgb_image = np.flip(rgb_image, axis=1)
+    # Write out .png image
     Image.fromarray((rgb_image * 255).astype(np.uint8)).save(output_path.with_suffix(".png"))
 
 
@@ -169,7 +140,7 @@ def main() -> None:
     args = parser.parse_args()
 
     image_size = args.image_size
-    while image_size <= 4096:
+    while image_size < 4096:
         generate_uv_map(args.root_dir / args.input_path, image_size=image_size)
         image_size *= 2
 

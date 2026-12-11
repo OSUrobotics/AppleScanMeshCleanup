@@ -13,7 +13,7 @@ from unittest.mock import patch
 import numpy as np
 from PIL import Image, ImageDraw
 
-import fix_texture_maps as fixing
+import pad_texture_maps as fixing
 from seam_topology import SeamInfo, SeamTopology
 
 _legacy_available = (
@@ -23,7 +23,7 @@ _legacy_available = (
     ))
 )
 if _legacy_available:
-    from fix_texture_maps import (
+    from pad_texture_maps import (
         _copy_projected_face, _fill_seam_pixels, _project_patch, _seam_edges, _seam_patches,
         flood_fill_texture_map,
     )
