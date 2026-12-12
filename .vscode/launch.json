@@ -92,51 +92,7 @@
             ]
         },
         {
-            "name": "Debug downsample (all)",
-            "type": "debugpy",
-            "request": "launch",
-            "program": "main.py",
-            "console": "internalConsole",
-            "args": [
-                "--operation",
-                "downsample"
-            ]
-        },
-        {
-            "name": "Debug downsample fullres (all)",
-            "type": "debugpy",
-            "request": "launch",
-            "program": "main.py",
-            "console": "internalConsole",
-            "args": [
-                "--operation",
-                "downsample_fullres"
-            ]
-        },
-        {
-            "name": "Debug downsample hires (all)",
-            "type": "debugpy",
-            "request": "launch",
-            "program": "main.py",
-            "console": "internalConsole",
-            "args": [
-                "--operation",
-                "downsample_hires"
-            ]
-        },
-        {
-            "name": "Debug downsample lowres (all)",
-            "type": "debugpy",
-            "request": "launch",
-            "program": "main.py",
-            "console": "internalConsole",
-            "args": [
-                "--operation",
-                "downsample_lowres"
-            ]
-        },
-        {
-            "name": "Debug remove calyx (all)",
+            "name": "Debug Step 7 remove calyx (all)",
             "type": "debugpy",
             "request": "launch",
             "program": "main.py",
@@ -147,18 +103,51 @@
             ]
         },
         {
-            "name": "Debug cutout calyx (all)",
+            "name": "Debug Step 8 downsample (all)",
             "type": "debugpy",
             "request": "launch",
             "program": "main.py",
             "console": "internalConsole",
             "args": [
                 "--operation",
-                "cutout_calyx",
+                "downsample"
             ]
         },
         {
-            "name": "Debug align meshes (all)",
+            "name": "Debug Step 8a downsample fullres (all)",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "main.py",
+            "console": "internalConsole",
+            "args": [
+                "--operation",
+                "downsample_fullres"
+            ]
+        },
+        {
+            "name": "Debug Step 8b downsample hires (all)",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "main.py",
+            "console": "internalConsole",
+            "args": [
+                "--operation",
+                "downsample_hires"
+            ]
+        },
+        {
+            "name": "Debug Step 8c downsample lowres (all)",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "main.py",
+            "console": "internalConsole",
+            "args": [
+                "--operation",
+                "downsample_lowres"
+            ]
+        },
+        {
+            "name": "Debug Variation Generation Step 1 align meshes (all)",
             "type": "debugpy",
             "request": "launch",
             "program": "main.py",
@@ -171,7 +160,21 @@
             ]
         },
         {
-            "name": "Debug base coat pca (all)",
+            "name": "Debug Variation Generation Step 2 pca (creates model.npz)",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "shape_variation.py",
+            "console": "internalConsole",
+            "args": [
+                "analyze",
+                "--mesh-directory",
+                "AlignedMeshes",
+                "--output_name",
+                "model.npz"
+            ]
+        },
+        {
+            "name": "Debug Variation Generation Step 3 base coat pca (all)",
             "type": "debugpy",
             "request": "launch",
             "program": "main.py",
@@ -184,7 +187,23 @@
             ]
         },
         {
-            "name": "Debug check topology (all)",
+            "name": "Debug Variation Generation Step 4 Generate new variations",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "shape_variation.py",
+            "console": "internalConsole",
+            "args": [
+                "generate",
+                "--pca-file",
+                "./DataCanonical/Envy_model.npz",
+                "--count",
+                "15",
+                "--output-dir",
+                "Variations"
+            ]
+        },
+        {
+            "name": "Debug (debugging) check topology of meshes in the given folder (all)",
             "type": "debugpy",
             "request": "launch",
             "program": "main.py",
@@ -197,7 +216,7 @@
             ]
         },
         {
-            "name": "Debug rename (all)",
+            "name": "Debug (oopsies cleanup) rename (all)",
             "type": "debugpy",
             "request": "launch",
             "program": "main.py",
@@ -215,65 +234,14 @@
             ]
         },
         {
-            "name": "Debug pca",
+            "name": "Debug (optional - not used) cutout calyx (all)",
             "type": "debugpy",
             "request": "launch",
-            "program": "shape_variation.py",
+            "program": "main.py",
             "console": "internalConsole",
             "args": [
-                "analyze",
-                "--mesh-directory",
-                "AlignedMeshes",
-                "--output_name",
-                "model.npz"
-            ]
-        },
-        {
-            "name": "Debug Generate new variations",
-            "type": "debugpy",
-            "request": "launch",
-            "program": "shape_variation.py",
-            "console": "internalConsole",
-            "args": [
-                "generate",
-                "--pca-file",
-                "./DataCanonical/Envy_model.npz",
-                "--count",
-                "15",
-                "--output-dir",
-                "Variations"
-            ]
-        },
-        {
-            "name": "Debug remove calyx (one)",
-            "type": "debugpy",
-            "request": "launch",
-            "program": "remove_calyx.py",
-            "console": "internalConsole",
-            "args": [
-                "--root-dir",
-                "/Users/cindygrimm/PycharmProjects/data/ScannedModels/ProsserEnvyApples",
-                "--input-path",
-                "Voxelized/Envy_001_FullRes.obj",
-                "--output-path",
-                "Parameterized/Envy_001_FullRes_patch.obj",
-                "--seam-path",
-                "Parameterized/Envy_001_FullRes_seam_topology.json"
-            ]
-        },
-        {
-            "name": "Debug pad texture (one)",
-            "type": "debugpy",
-            "request": "launch",
-            "program": "fix_texture_maps.py",
-            "console": "internalConsole",
-            "args": [
-                "--root-dir",
-                "/Users/cindygrimm/PycharmProjects/data/ScannedModels/ProsserEnvyApples",
-                "--input-path",
-                "NormalizedTexture/Envy_001_FullRes.obj",
-                "--output-path",
-                "FixedTexture/Envy_001_FullRes.obj",
+                "--operation",
+                "cutout_calyx",
             ]
         },
         {

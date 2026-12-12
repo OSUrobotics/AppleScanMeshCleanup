@@ -39,7 +39,7 @@ The original revo scans are 4096 resolution, but are usually only half full. Bec
 - Step 5 (Manual) Use Blender's texture paint (or any painting program, like Gimp) to clean up any holes in the texture and erase the stem 
 - Step 6 Use **pad_textures** to pad out the textures in prep for downsampling. 
 - Step 7 Use **remove_calyx** to take out the calyx mesh and replace it with a disk (needed for the lowres downsampling and aligning meshes)
-- Step 8 Use **downsample_fullres**  (hires and lowres) to create the cleaned up (but much smaller) mesh that should be visually identical to the original scan. This also orients the mesh along the y axis, and place the stem at the origin
+- Step 8 Use **downsample**  (downsample_fullres, hires and lowres will do each of these individually) to create the cleaned up (but much smaller) mesh that should be visually identical to the original scan. This also orients the mesh along the y axis, and place the stem at the origin
 -- Some padding is also applied to the texture map so if the mesh smoothing causes seam uv coordinates to go over the boundary a bit it's ok
 -- The hires and lowres have downsampled images
 -- The lowres mesh has the complicated calyx mesh geometry removed and replaced with a simpler, smooth surface
@@ -54,7 +54,7 @@ The original revo scans are 4096 resolution, but are usually only half full. Bec
 
 The resolutions can be set by changing the target number of faces in the **MeshLabScripts/downsample_** files. The problem isn't really geometry, it's that the texture maps get wonky with visible seams.
 
-# More info on running pieces of this 
+## More info on running pieces of this 
 
 Most of the operations can be run stand-alone using the main function in the corresponding file. Your mileage may vary.
 
@@ -76,14 +76,16 @@ TODO: blend between two shapes instead of using just one
 
 There is a canonical mesh (**make_apple_geometry.py**) generator; the results are stored in the **DataCanonical** folder. The other files in that folder (the **uv** mapping) are made in **project_surface.py**.
 
-## .Normalization process
+## Normalization process
 
 For the geometry, the steps are:
 
-- Step 1, use **align_meshes** to align the canonical mesh with each mesh. You can use any resolution mesh for this, but I've mostly used fullres.
-- Step 2, run pca (in **shape_variation.py**, callable from the launch file) to read in all the aligned meshes. The result is stored in **applename_model.npz** in the **DataCanonical** folder
+- Step 1, use **remove_calyx** (if not done already) to remove the gnarly geometry at the bottom of the meshes
+- Step 2, use **align_meshes** to align the canonical mesh with each mesh. You can use any resolution mesh for this, but I've mostly used fullres.
+- Step 3, run pca (in **shape_variation.py**, callable from the launch file) to read in all the aligned meshes. The result is stored in **applename_model.npz** in the **DataCanonical** folder
 
-There's two steps for this; 
+For the texture maps the pre-processing consists of creating a 'base coat' color from the texture map. This is probably could be optimized to be faster, but it's pretty slow right now. 
+ - Step 1 
 
 - Use **remove_calyx** to cut out the calyx and replace it with a grid of faces. Also saves out the calyx with it's own texture map
 - UV reconstruction projects from the source OBJ onto the patched mesh, preserving the texture and rebuilding top, bottom, and side seams along target edges. It requires three connected source UV charts; seams are approximate where the meshes differ, and ambiguous seam paths are errors.

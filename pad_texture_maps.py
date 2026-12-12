@@ -488,8 +488,7 @@ def _expand_pixels(mesh_path, texture_path, seam_path, mesh_data=None):
     scratch = np.zeros_like(source)
     scratch_covered = np.zeros((height, width), dtype=bool)
 
-    corners = np.array([[0.5, _UV_PADDING], [1 - _UV_PADDING, 0.5],
-                        [0.5, 1 - _UV_PADDING], [_UV_PADDING, 0.5]])
+    corners = texture_map_labels.diamond_corners
     for cap_index, name in enumerate(("top", "bottom")):
         seam = seam_ids[name]
         cap_uvs = {}
@@ -503,7 +502,7 @@ def _expand_pixels(mesh_path, texture_path, seam_path, mesh_data=None):
             faces, vertex_faces, seam, _RINGS, allowed_faces=regions["middle"],
             vertices=vertices, adjacency=adjacency)
         ids, projected = _circle_patch(vertices, faces, patch, seam, outer,
-                                       [cap_uvs[v] for v in seam], _CAP_CENTERS[cap_index])
+                                       [cap_uvs[v] for v in seam], texture_map_labels.cap_centers[cap_index, :])
         _copy_projected_faces(source, output, occupied, source_pixels, face_uvs,
                               ids, projected, scratch, scratch_covered, excluded_faces)
         start, end = (corners[0], corners[1]) if name == "top" else (corners[3], corners[2])
@@ -593,7 +592,7 @@ def expand_texture_map(input_path: Path, output_path: Path, seam_path: Path) -> 
     return output_path
 
 
-def light_weight_pad(image: np.ndarray, n_pixels: int) -> np.ndarray:
+def light_weight_pad(image: np.ndarray, n_pixels: int, b_flood = False) -> np.ndarray:
     """ Copy the diamond side to the other side, copy the cap rings to the other side
     of the diamond, and do the reverse. Assumes theta is linearly sampled along the vertical
     side of the diamond and the cap disks are sampled uniformly in theta."""
@@ -612,7 +611,7 @@ def light_weight_pad(image: np.ndarray, n_pixels: int) -> np.ndarray:
     # convert image to numpy array for easier manipulation
     img = np.array(image)
 
-    outside_indices = texture_map_labels.get_mask_outside_coords(width, n_pixel_offset=n_pixels)
+    outside_indices, xv, yv = texture_map_labels.get_mask_outside_coords(width, n_pixel_offset=n_pixels)
     diamond_corners = texture_map_labels.diamond_corners
 
     diamond_edge_centers = []
@@ -645,45 +644,55 @@ def light_weight_pad(image: np.ndarray, n_pixels: int) -> np.ndarray:
 
     print(f"Doing pixels inside the mask {len(outside_indices)} out of {height*width}")
     img_mask = np.zeros((height, width, 3), dtype=np.uint8)
-    for idx in range(outside_indices.shape[0]):
-        x, y = outside_indices[idx]
-        x_back = x / (width - 1.0)
-        y_back = y / (height - 1.0)
-        put_pixel(img_mask, x, y, (0, 128, 0))
-        for i, corner in enumerate(diamond_corners):
-            d_along_val = (np.linalg.norm(np.array([x_back, y_back]) - diamond_corners[i, :])) / edge_len
+    for u, v in outside_indices:
+        x, y = xv[u, v], yv[u, v]
+        put_pixel(img_mask, u, v, (0, 128, 0))
+        count = 0
+        for indx in range(0, 4):
+            corner = diamond_corners[indx, :]
+            next_corner = diamond_corners[(indx + 1) % 4, :]
+            d_along_val = (np.linalg.norm(np.array([x, y]) - corner)) / edge_len
             if d_along_val < 0.25:
-                vec_to_edge = np.array([x_back, y_back]) - diamond_corners[i, :]
+                vec_to_edge = np.array([x, y]) - corner
             elif d_along_val > 0.75:
-                vec_to_edge = np.array([x_back, y_back]) - diamond_corners[((i + 1) % 4), :]
+                vec_to_edge = np.array([x, y]) - next_corner
             else:
-                vec_to_edge = np.array([x_back, y_back]) - diamond_edge_centers[i]
+                vec_to_edge = np.array([x, y]) - diamond_edge_centers[indx]
             len_vec_to_edge = np.linalg.norm(vec_to_edge)
             if np.isclose(len_vec_to_edge, 0.0):
                 continue
-            vec_to_edge = vec_to_edge / len_vec_to_edge
-            d_out_val = np.dot(vec_to_edge, diamond_edge_norms[i])
+            # Range 0 to 1
+            d_out_val = np.dot(vec_to_edge, diamond_edge_norms[indx])            
+            # Number of pixels out from the edge
+            print(f"indx {indx}, {len_vec_to_edge} len_vec_to_edge, d_along_val {d_along_val}, d_out_val {d_out_val}")
+            print(f"vec_to_edge {vec_to_edge}, {x, y}")
+            if d_along_val < -0.05 or d_along_val > 1.05:
+                continue
             if -pix_width / 2.0 <= d_out_val < offset + pix_width / 2.0:
-                d_along[i].append(d_along_val)
-                d_out[i].append(d_out_val)
-                edge_coords[i].append((x, y))
-                put_pixel(img_mask, x, y, cols[i])
+                d_along[indx].append(d_along_val)
+                d_out[indx].append(d_out_val)
+                edge_coords[indx].append((u, v))
+                put_pixel(img_mask, u, v, cols[indx])
+                count += 1
+        if count != 1:
+            print(f"Warning: Pixel at ({x}, {y}) has count = {count}")
+        
 
         col = (0, 255, 0)
         for indx_circle in range(0, 2):
             circle = texture_map_labels.circle_centers[indx_circle, :]
-            dx = x_back - circle[0]
-            dy = y_back - circle[1]
+            dx = x - circle[0]
+            dy = y - circle[1]
             radius = np.sqrt(dx**2 + dy**2)
             if texture_map_labels.circle_radii - pix_width / 2.0 < radius < texture_map_labels.circle_radii + offset + pix_width / 2.0:
-                circle_coords[indx_circle].append((x, y))
+                circle_coords[indx_circle].append((u, v))
                 theta = np.arctan2(dy, dx)
                 if theta < 0.0:
                     theta += 2 * np.pi
                 circle_thetas[indx_circle].append(theta)
                 circle_radii[indx_circle].append(radius)
 
-                put_pixel(img_mask, x, y, col)
+                put_pixel(img_mask, u, v, col)
             col = (255, 0, 0)
 
     Image.fromarray(img_mask).save("./DataCanonical/debug_pad.png")
@@ -696,48 +705,48 @@ def light_weight_pad(image: np.ndarray, n_pixels: int) -> np.ndarray:
 
     # Copy the side seam by finding the closest pixel to d along, d offset (but inwards)        
     for pix, d_along_val, d_out_val in zip(edge_coords[side_edge1], d_along[side_edge1], d_out[side_edge1]):
-        x, y = pix
+        u, v = pix
         col = (int(d_along_val * 255), int(d_along_val * 255), int(d_along_val * 255))
-        pt_along_edge = d_along_val * diamond_corners[side_edge2] + (1.0 - d_along_val) * diamond_corners[(side_edge2 + 1) % 4]
+        pt_along_edge = (1.0 - d_along_val) * diamond_corners[side_edge2] + d_along_val * diamond_corners[(side_edge2 + 1) % 4]
         pt_other_edge = pt_along_edge - diamond_edge_norms[side_edge2] * d_out_val
         x_in = int(width * pt_other_edge[0])
         y_in = int(height * pt_other_edge[1])
-        put_pixel(img, x, y, get_pixel(img, x_in, y_in))
+        put_pixel(img, u, v, get_pixel(img, x_in, y_in))
 
     for pix, d_along_val, d_out_val in zip(edge_coords[side_edge2], d_along[side_edge2], d_out[side_edge2]):
-        x, y = pix
+        u, v = pix
         col = (int(d_along_val * 255), int(d_along_val * 255), int(d_along_val * 255))
-        pt_along_edge = d_along_val * diamond_corners[side_edge1] + (1.0 - d_along_val) * diamond_corners[(side_edge1 + 1) % 4]
+        pt_along_edge = (1.0 - d_along_val) * diamond_corners[side_edge1] + d_along_val * diamond_corners[(side_edge1 + 1) % 4]
         pt_other_edge = pt_along_edge - diamond_edge_norms[side_edge1] * d_out_val
         x_in = int(width * pt_other_edge[0])
         y_in = int(height * pt_other_edge[1])
-        put_pixel(img, x, y, get_pixel(img, x_in, y_in))
+        put_pixel(img, u, v, get_pixel(img, x_in, y_in))
 
     circle_bottom = texture_map_labels.circle_centers[0]
     circle_top = texture_map_labels.circle_centers[1]
     for pix, d_along_val, d_out_val in zip(edge_coords[top_edge], d_along[top_edge], d_out[top_edge]):
         # Copy from circle
-        x, y = pix
+        u, v = pix
         col = (int(d_along_val * 255), int(d_along_val * 255), int(d_along_val * 255))
         theta = d_along_val * 2 * np.pi
         radius = texture_map_labels.circle_radii - d_out_val
         x_in = int(width * (circle_top[0] + radius * np.cos(theta)))
         y_in = int(height * (circle_top[1] + radius * np.sin(theta)))
-        put_pixel(img, x, y, get_pixel(img, x_in, y_in))
-        #put_pixel(img, x, y, col)
+        put_pixel(img, u, v, get_pixel(img, x_in, y_in))
+        #put_pixel(img, u, v, col)
 
     for pix, d_along_val, d_out_val in zip(edge_coords[bottom_edge], d_along[bottom_edge], d_out[bottom_edge]):
         # Copy from circle
-        x, y = pix
+        u, v = pix
         col = (int(d_along_val * 255), int(d_along_val * 255), int(d_along_val * 255))
         theta = (1.0 - d_along_val)  * 2 * np.pi
         radius = texture_map_labels.circle_radii - d_out_val
         x_in = int(width * (circle_bottom[0] + radius * np.cos(theta)))
         y_in = int(height * (circle_bottom[1] + radius * np.sin(theta)))
-        put_pixel(img, x, y, get_pixel(img, x_in, y_in))
+        put_pixel(img, u, v, get_pixel(img, x_in, y_in))
 
     for pix, theta, radius in zip(circle_coords[0], circle_thetas[0], circle_radii[0]):
-        x, y = pix
+        u, v = pix
         col = (int(theta * 255), int(theta * 255), int(theta * 255))
         d_along = 1.0 - theta / (2 * np.pi) 
         assert 0.0 <= d_along <= 1.0, "d_along out of range"
@@ -747,10 +756,10 @@ def light_weight_pad(image: np.ndarray, n_pixels: int) -> np.ndarray:
         pt_other_edge = pt_along_edge - diamond_edge_norms[top_edge] * d_out
         x_in = int(width * pt_other_edge[0])
         y_in = int(height * pt_other_edge[1])
-        put_pixel(img, x, y, get_pixel(img, x_in, y_in))
+        put_pixel(img, u, v, get_pixel(img, x_in, y_in))
 
     for pix, theta, radius in zip(circle_coords[1], circle_thetas[1], circle_radii[1]):
-        x, y = pix
+        u, v = pix
         col = (int(theta * 255), int(theta * 255), int(theta * 255))
         d_along = theta / (2 * np.pi) 
         assert 0.0 <= d_along <= 1.0, "d_along out of range"
@@ -760,10 +769,98 @@ def light_weight_pad(image: np.ndarray, n_pixels: int) -> np.ndarray:
         pt_other_edge = pt_along_edge - diamond_edge_norms[bottom_edge] * d_out
         x_in = int(width * pt_other_edge[0])
         y_in = int(height * pt_other_edge[1])
-        put_pixel(img, x, y, get_pixel(img, x_in, y_in))
+        put_pixel(img, u, v, get_pixel(img, x_in, y_in))
 
     # Convert image back to PIL Image
+    if b_flood:
+        mask = texture_map_labels.get_mask_inside(width, 2)
+        outside_mask = texture_map_labels.get_mask_outside(width, n_pixel_offset=n_pixels)
+        to_fill_in = ~mask & ~outside_mask
+        _fill_in_blank_pixels_with_closest_color(img, to_fill_in)
     return img
+
+
+def _copy_texture(input_file: Path, output_file: Path, patch_file: Path, b_top_circle: bool = True, b_bottom_circle: bool = False, b_diamond: bool = False) -> None:
+    """Read in the input file and the patch file, and write the result to the output file.
+    Grab the top circle from the patch file and scale and copy it to the output file"""
+    input_img_path = input_file.with_suffix(".jpg")
+    output_img_path = output_file.with_suffix(".jpg")
+    patch_img_path = patch_file / input_img_path.name
+    with Image.open(input_img_path) as input_img, Image.open(patch_img_path) as patch_img:
+        input_array = np.asarray(input_img.convert("RGB"))
+        patch_array = np.asarray(patch_img.convert("RGB"))
+
+    # Here you would implement the logic to copy the top circle from the patch_array
+    # to the input_array, scaling as necessary. This is a placeholder for the actual logic.
+    output_array = input_array.copy()
+
+    img_size_source = input_array.shape[0]
+    img_size_patch = patch_array.shape[0]
+
+    # Original circle is at (0.9, 0.1), radius 0.1, output circles is at texture_map_labels.circle_centers[1], radius texture_map_labels.circle_radii
+    n_pad = 4
+    top_indx = 1
+    bottom_indx = 0
+    pixs_inside = texture_map_labels.get_mask_inside_coords(img_size_source, n_pad)
+    top_circle_mask, xv, yv = texture_map_labels.get_mask_inside_circle(img_size_source, n_pad, top_indx)
+    bottom_circle_mask, _, _ = texture_map_labels.get_mask_inside_circle(img_size_source, n_pad, bottom_indx)
+    diamond, _, _ = texture_map_labels.get_mask_diamond(img_size_source, n_pad)
+    center_masks = (bottom_circle_mask, top_circle_mask)
+    _UV_PADDING = 3.0 / 1024.0
+
+    radius_old = 0.1 - 0.01
+    centers_old = np.array([
+    [0.9 - _UV_PADDING, 0.1 + _UV_PADDING],
+    [0.1 + _UV_PADDING, 0.9 - _UV_PADDING],
+    ])
+
+    img_debug = patch_array.copy()
+    
+    mask_black = np.max(output_array, axis=2) < 30
+    mask_black[0:n_pad, :] = False
+    mask_black[-n_pad:, :] = False
+    mask_black[:, 0:n_pad] = False
+    mask_black[:, -n_pad:] = False
+    print(f"N black pixels: {np.sum(mask_black)} of {mask_black.size}")
+    for circle_indx, b_do_circle in enumerate((b_bottom_circle, b_top_circle)):
+        mask = center_masks[circle_indx]
+        if not b_do_circle:
+            mask &= mask_black
+        pixs_inside = np.argwhere(mask)
+
+        center_old = centers_old[circle_indx]
+        center_new = texture_map_labels.circle_centers[circle_indx]
+        for u, v in pixs_inside:
+            x, y = xv[u, v], yv[u, v]
+            xc, yc = x - center_new[0], y - center_new[1]
+            theta = np.arctan2(yc, xc) % (2 * np.pi)
+            radius = np.sqrt(xc**2 + yc**2) / texture_map_labels.circle_radii
+            # print(f"radius: {radius}, theta: {theta}")
+
+            if radius > 1.0:
+                radius = 1.0
+            patch_x = center_old[0] + (radius_old * radius) * np.sin(theta)
+            patch_y = center_old[1] + (radius_old * radius) * np.cos(theta)
+            patch_u = int(patch_x * (patch_array.shape[1] - 1))
+            patch_v = int(patch_y * (patch_array.shape[0] - 1))
+            output_array[img_size_source - 1 - v, u] = patch_array[img_size_patch - 1 - patch_v, patch_u]
+            img_debug[img_size_patch - 1 - patch_v, patch_u, :] = 128
+
+    if b_diamond:
+        mask = diamond
+    else:
+        mask = diamond & mask_black
+
+    pixs_inside = np.argwhere(mask)
+    for u, v in pixs_inside:
+        x, y = xv[u, v], yv[u, v]
+        patch_u = int(y * (img_size_patch - 1))
+        patch_v = int(x * (img_size_patch - 1))
+        output_array[u, v, :] = patch_array[patch_u, patch_v, :]
+        img_debug[patch_u, patch_v, :] = 128
+
+    Image.fromarray(output_array).save(output_img_path)
+    Image.fromarray(img_debug).save(output_img_path.with_name(output_img_path.stem + "_debug" + output_img_path.suffix))
 
 
 def test_lightweight_pad(input_file: Path) -> None:
@@ -778,14 +875,22 @@ def test_lightweight_pad(input_file: Path) -> None:
 
 
 def main() -> None:
+    from filename_fixing import ROOT_DIR
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--root-dir", default=Path("/Users/cindygrimm/PycharmProjects/data/ScannedModels/ProsserEnvyApples"), type=Path)
+    parser.add_argument("--root-dir", default=Path(ROOT_DIR), type=Path)
     parser.add_argument("--input-path", default=Path("NormalizedTexture/Envy_022_FullRes.obj"), type=Path)
     parser.add_argument("--output-path", default=Path("FixedTexture/Envy_022_FullRes.obj"), type=Path)
     args = parser.parse_args()
 
     # expand_texture_map(args.root_dir / args.input_path, args.root_dir / args.output_path, seam_path=seam_path)
     test_lightweight_pad(Path("./DataCanonical/apple_fullres_256_uv_map.png"))
+    
+    #for i in range(17, 25):
+    #    fname = f"Envy_{i:03d}_FullRes.jpg"
+    #    input_path = args.root_dir / "BlenderRebaked" / fname
+    #    output_path = args.root_dir / "BlenderRebaked_fix" / fname
+    #    patch_path = args.root_dir / "BlenderRebaked_save" 
+    #    _copy_texture(input_path, output_path, patch_file=patch_path)
 
 
 if __name__ == "__main__":

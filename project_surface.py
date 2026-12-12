@@ -107,25 +107,27 @@ def project_all_pixels_to_surface(vertex_locs,
     # triangle points in 3D
     triangles = vertex_locs[face_vids]
 
-    inside_coords = texture_map_labels.get_mask_inside_coords(img_size=image_size, n_pixel_offset=2)
+    inside_coords, xv, yv = texture_map_labels.get_mask_inside_coords(img_size=image_size, n_pixel_offset=2)
 
     # Save polar coordinates ( Colatitude \(\theta \in [0, \pi]\) and longitude \(\phi \in [0, 2\pi]\) in radians.)
     uv_map = np.zeros((image_size, image_size, 3))
     face_id_map = np.zeros((image_size, image_size), dtype=int) - 1
     face_barycoords_map = np.zeros((image_size, image_size, 3))
     for pix in inside_coords:
-        u = pix[0] / (image_size - 1)
-        v = pix[1] / (image_size - 1)
+        u = pix[0]
+        v = pix[1]
+        x = xv[pix[0], pix[1]]
+        y = yv[pix[0], pix[1]]
 
-        point = np.array([u, v])
+        point = np.array([x, y])
         tri_id, weights, projected = locator.locate(point)
         # Reconstruct the 3D point on the sphere
         point_3d = weights @ triangles[tri_id]
         theta, phi = cartesian_to_spherical(*point_3d)
-        uv_map[image_size - pix[1] - 1, pix[0], 0] = theta
-        uv_map[image_size - pix[1] - 1, pix[0], 1] = phi
-        face_id_map[image_size - pix[1] - 1, pix[0]] = tri_id
-        face_barycoords_map[image_size - pix[1] - 1, pix[0], :] = weights
+        uv_map[image_size - v - 1, u, 0] = theta
+        uv_map[image_size - v - 1, u, 1] = phi
+        face_id_map[image_size - v - 1, u] = tri_id
+        face_barycoords_map[image_size - v - 1, u, :] = weights
     return uv_map, face_id_map, face_barycoords_map
 
 
@@ -135,11 +137,11 @@ def generate_uv_map(input_file: Path, image_size: int = 512):
 
     mesh_parts = read_obj(input_file)
     vertex_loc, vertex_uv, vert_uv_ids, vertex_normals, face_triangles, face_uv_triangles, face_norm_ids, mtllibs = mesh_parts
-    uv_map, face_id_map, face_barycoords_map = project_all_pixels_to_surface(vertex_loc,
-                                           vertex_uv,
-                                           face_triangles,
-                                           face_uv_triangles,
-                                           image_size=image_size)
+    uv_map, face_id_map, face_barycoords_map = project_all_pixels_to_surface(vertex_locs=vertex_loc,
+                                                                             vertex_uvs=vertex_uv,
+                                                                             face_vids=face_triangles,
+                                                                             face_uv_vids=face_uv_triangles,
+                                                                             image_size=image_size)
     # Write the image out as a float16 numpy array
     output_path = input_file.parent / (input_file.stem + f"_{image_size}_uv_map")
     np.save(output_path.with_suffix(".npy"), uv_map.astype(np.float16))
@@ -155,7 +157,8 @@ def generate_uv_map(input_file: Path, image_size: int = 512):
     hsv_image[..., 2] = 1.0                           # Value
     rgb_image = (np.array(Image.fromarray((hsv_image * 255).astype(np.uint8), mode="HSV").convert("RGB")) / 255.0)
     # Write out .png image
-    Image.fromarray((rgb_image * 255).astype(np.uint8)).save(output_path.with_suffix(".png"))
+    output_path = input_file.parent / (input_file.stem + f"_{image_size}_uv_map")
+    Image.fromarray((rgb_image * 255).astype(np.uint8)).save(output_path.with_suffix(".jpg"))
 
 
 def main() -> None:

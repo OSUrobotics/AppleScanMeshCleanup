@@ -167,7 +167,7 @@ def _warp_texture(
     if not np.any(covered):
         raise ValueError("No texture pixels were covered by the normalized UV triangles.")
     distances, nearest = distance_transform_edt(~covered, return_indices=True)
-    padding = (~covered) & (distances <= _TEXTURE_PADDING_PIXELS)
+    padding = (~covered) & (distances <= texture_map_labels.n_pixels_pad)
     output[padding] = output[nearest[0][padding], nearest[1][padding]]
     if f_failed:
         print(f"Failed to warp {len(f_failed)} faces: {f_failed}")
@@ -212,7 +212,7 @@ def place_uvs_in_new_locs(mesh: mm.Mesh,
     new_bottom_locs[:, :] += texture_map_labels.circle_centers[0]
     new_top_locs[:, :] += texture_map_labels.circle_centers[1]
 
-    diamond_corners = texture_map_labels
+    diamond_corners = texture_map_labels.diamond_corners
 
     # Theoretically, it should only use the edge lengths from the vertices in the
     # inside of the regions, so we don't really need to seperate this, but doing it anyway

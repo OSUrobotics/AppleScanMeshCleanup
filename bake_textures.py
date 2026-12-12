@@ -22,6 +22,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+BLENDER_EXECUTABLE = Path("/Applications/Blender.app/Contents/MacOS/Blender")  # Update this to the path of your Blender executable.
+
 
 SCENE_PATH = Path(__file__).resolve().parent / "BlenderScripts" / "bake_textures_apples.blend"
 DEFAULT_CAGE_EXTRUSION = 0.2
@@ -36,7 +38,6 @@ def _projection_distance(value):
 
 
 def _blender_executable(explicit):
-    from filename_fixing import BLENDER_EXECUTABLE
     if explicit:
         executable = shutil.which(str(explicit))
     else:
@@ -50,8 +51,9 @@ def _blender_executable(explicit):
     return executable
 
 
-def bake_textures(input_path, output_path, source_dir, use_smart_uv=False, blender=None,
-                  cage_extrusion=DEFAULT_CAGE_EXTRUSION, max_ray_distance=DEFAULT_MAX_RAY_DISTANCE):
+def bake_textures(input_path: Path, output_path: Path, source_path: Path, use_smart_uv=False, blender=BLENDER_EXECUTABLE,
+                  cage_extrusion=DEFAULT_CAGE_EXTRUSION, max_ray_distance=DEFAULT_MAX_RAY_DISTANCE,
+                  image_size=2048):
     """Bake source's texture onto target, writing a textured OBJ at destination.
         Input path and output path are both full paths
         Source path is the directory containing the mesh with the texture you want to bake onto input
@@ -72,20 +74,23 @@ def bake_textures(input_path, output_path, source_dir, use_smart_uv=False, blend
     apple_name, apple_number = _split_filename_into_apple_type_and_number(input_path.name)
     # Look in the source directory for an obj file that starts with the apple name
     source_obj = None
-    for path in source_dir.glob("*.obj"):
+    for path in source_path.glob("*.obj"):
         apple_name_f, apple_number_f = _split_filename_into_apple_type_and_number(path.name)
         if apple_name_f == apple_name and apple_number_f == apple_number:
             source_obj = path
             break
     if source_obj is None:
-        raise FileNotFoundError(f"No source OBJ found in {source_dir} starting with {apple_name}")
+        raise FileNotFoundError(f"No source OBJ found in {source_path} starting with {apple_name}")
 
     command = [
         _blender_executable(blender), "--background", str(SCENE_PATH),
         "--python-exit-code", "1", "--python", str(Path(__file__).resolve()), "--",
-        str(input_path), str(source_obj), str(output_path),
+        "--input_path", str(input_path), 
+        "--output_path", str(output_path), 
+        "--source_path", str(source_obj),
         "--cage-extrusion", str(cage_extrusion),
         "--max-ray-distance", str(max_ray_distance),
+        "--image-size", str(image_size)
     ]
     if use_smart_uv:
         command.append("--use_smart_uv")
@@ -104,13 +109,13 @@ def _material_libraries(path):
     return libraries
 
 
-def _bake_in_blender(target, source, destination, use_smart_uv,
+def _bake_in_blender(input_path: Path, output_path: Path, source_path: Path, use_smart_uv,
                      cage_extrusion=DEFAULT_CAGE_EXTRUSION, 
                      max_ray_distance=DEFAULT_MAX_RAY_DISTANCE,
                      image_size=2048):
     import bpy
 
-    print(f"Baking textures for target: {target}, source: {source}, destination: {destination}")
+    print(f"Baking textures for target: {input_path},\n. source: {source_path},\n  destination: {output_path}")
     cage_extrusion = _projection_distance(cage_extrusion)
     max_ray_distance = _projection_distance(max_ray_distance)
     scene = bpy.context.scene
@@ -128,15 +133,15 @@ def _bake_in_blender(target, source, destination, use_smart_uv,
             raise ValueError(f"Expected one nonempty mesh in {path}.")
         return objects[0]
 
-    target_obj = import_mesh(target)
-    source_obj = import_mesh(source)
+    target_obj = import_mesh(input_path)
+    source_obj = import_mesh(source_path)
     if not source_obj.data.uv_layers:
-        raise ValueError(f"Source mesh has no UV coordinates: {source}")
+        raise ValueError(f"Source mesh has no UV coordinates: {source_path}")
     if not use_smart_uv and not target_obj.data.uv_layers:
-        raise ValueError(f"Target mesh has no UV coordinates: {target}; use --use_smart_uv.")
+        raise ValueError(f"Target mesh has no UV coordinates: {input_path}; use --use_smart_uv.")
 
     source_images = []
-    protected = {target, source} | _material_libraries(target) | _material_libraries(source)
+    protected = {input_path, source_path} | _material_libraries(input_path) | _material_libraries(source_path)
     for obj in (target_obj, source_obj):
         for material in obj.data.materials:
             if material and material.use_nodes:
@@ -155,9 +160,9 @@ def _bake_in_blender(target, source, destination, use_smart_uv,
                             
                             source_images.append(image)
     if not source_images:
-        raise ValueError(f"Source mesh has no image texture: {source}")
+        raise ValueError(f"Source mesh has no image texture: {source_path}")
 
-    outputs = {destination, destination.with_suffix(".mtl"), destination.with_suffix(".jpg")}
+    outputs = {output_path, output_path.with_suffix(".mtl"), output_path.with_suffix(".jpg")}
     if outputs & protected:
         raise ValueError("Output OBJ, MTL, and JPG must not overwrite an input mesh, material, or texture.")
 
@@ -189,28 +194,21 @@ def _bake_in_blender(target, source, destination, use_smart_uv,
     bpy.ops.object.bake(type=scene.cycles.bake_type)
     material.node_tree.links.new(texture.outputs["Color"], nodes.get("Principled BSDF").inputs["Base Color"])
 
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    image.filepath_raw = str(destination.with_suffix(".jpg"))
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    image.filepath_raw = str(output_path.with_suffix(".jpg"))
     image.file_format = "JPEG"
     image.save()
     source_obj.select_set(False)
-    bpy.ops.wm.obj_export(filepath=str(destination), export_selected_objects=True, export_materials=True)
+    bpy.ops.wm.obj_export(filepath=str(output_path), export_selected_objects=True, export_materials=True)
     if not all(path.is_file() for path in outputs):
-        raise RuntimeError(f"Blender did not produce all expected output files for {destination}.")
+        raise RuntimeError(f"Blender did not produce all expected output files for {output_path}.")
 
 
 def _parse_args(arguments=None):
-    from filename_fixing import BLENDER_EXECUTABLE, ROOT_DIR
-
-    target_dir = ROOT_DIR / "BlenderStemRemoved"
-    source_dir = ROOT_DIR / "OriginalRevoScans"
-    destination_dir = ROOT_DIR / "BlenderNoStemRebaked"
-    apple_name = "Envy_001_fullres.obj"
-
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("target", nargs="?", default=target_dir / apple_name, type=Path, help="OBJ mesh to receive the baked texture.")
-    parser.add_argument("source", nargs="?", default=source_dir / apple_name, type=Path, help="Textured OBJ mesh to bake from.")
-    parser.add_argument("destination", nargs="?", default=destination_dir / apple_name, type=Path, help="Output OBJ file path.")
+    parser.add_argument("--input_path", type=Path, help="Where the folder holding the mesh directories is located.")
+    parser.add_argument("--output_path", type=Path, help="Where the folder holding the output mesh directories is located.")
+    parser.add_argument("--source_path", type=Path, help="Textured OBJ mesh to bake from.")
     parser.add_argument("--use_smart_uv", action="store_true", help="Replace the target UVs using Smart UV Project.")
     parser.add_argument("--image-size", type=int, default=2048, help="Image size for the baked textures (default: 2048).")
     parser.add_argument("--cage-extrusion", type=_projection_distance, default=DEFAULT_CAGE_EXTRUSION,
@@ -224,14 +222,14 @@ def _parse_args(arguments=None):
 if __name__ == "__main__":
     if "--" in sys.argv and "bpy" in sys.modules:
         args = _parse_args(sys.argv[sys.argv.index("--") + 1:])
-        print(f" Baking texture for target: {args.target}")
-        print(f" Source: {args.source}")
-        print(f" Destination: {args.destination}")
-        _bake_in_blender(args.target, args.source, args.destination, args.use_smart_uv,
+        print(f" Baking texture for target: {args.input_path}")
+        print(f" Source: {args.source_path}")
+        print(f" Destination: {args.output_path}")
+        _bake_in_blender(args.input_path, args.output_path, args.source_path, args.use_smart_uv,
                          args.cage_extrusion, args.max_ray_distance, args.image_size)
     else:
         args = _parse_args()
-        bake_textures(input_path=args.target, output_path=args.destination, source_dir=args.source,
+        bake_textures(root_path=args.input_path, input_dir=args.input_path, output_dir=args.output_path, source_dir=args.source_path,
                       use_smart_uv=args.use_smart_uv, blender=args.blender,
                       cage_extrusion=args.cage_extrusion, max_ray_distance=args.max_ray_distance,
                       image_size=args.image_size)

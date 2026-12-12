@@ -80,6 +80,22 @@ def _keep_similar_to_original(
     return pca.mean + (pca.weights[which] + perturbation) @ pca.components
 
 
+def _blend_between_two(
+        pca: ShapePCA,
+        which1: int,
+        which2: int,
+        blend_factor: float,
+        noise: float = 0.0,
+    ) -> np.ndarray:
+    """Reconstruct a sample by blending between two saved PCA weights."""
+    if not (0 <= blend_factor <= 1):
+        raise ValueError("blend_factor must be between 0 and 1.")
+    blended_weights = (1 - blend_factor) * pca.weights[which1] + blend_factor * pca.weights[which2]
+    if noise != 0.0:
+        blended_weights += np.random.normal(scale=noise, size=blended_weights.shape)
+    return pca.mean + blended_weights @ pca.components
+
+
 def compute_shape_variation(
     mesh_paths: str | Path | Iterable[str | Path],
     output_path: str | Path,

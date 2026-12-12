@@ -45,13 +45,14 @@ from bake_textures import (
 from align_quadrants import align_meshes
 
 from normalize_uv_projection import normalize_uv_projection
-from pad_texture_maps import expand_texture_map
+from pad_texture_maps import expand_texture_map, _copy_texture, light_weight_pad
 
 from remove_calyx import cutout_calyx_and_save
 from remove_calyx_and_patch import remove_calyx_and_save
 from base_color import kmeans_base_coat
 
-from filename_fixing import ROOT_DIR, BLENDER_EXECUTABLE
+from filename_fixing import ROOT_DIR
+from bake_textures import BLENDER_EXECUTABLE
 
 # These are meshlab scripts used for various mesh processing operations.
 SCRIPT_DIR = Path(__file__).resolve().parent
@@ -246,10 +247,10 @@ def main():
         # Sometimes rebaking from the original scans leaves a lot of gaps; one option is to
         #. rebake the stem removed and then use those instead of the original scans.
         # source_dir = root_dir / "BlenderNoStemRebaked"
-        source_dir = root_dir / "OriginalRevoScans"
+        source_path = root_dir / "OriginalRevoScans"
         process_file = partial(
             bake_textures,
-            source_dir=source_dir,
+            source_path=source_path,
             use_smart_uv=args.use_smart_uv,
             blender=args.blender,
             cage_extrusion=args.cage_extrusion,
@@ -302,27 +303,22 @@ def main():
         seam_path = root_dir / "CalyxRemoved" / "foo.txt"
         process_file = partial(
             downsample_mesh,
-            seam_path=seam_path,
             mlx_script_paths=[MLX_SCRIPTS["downsample_lowres"]],
         )
     elif args.operation == "downsample_hires":
         #
         input_dir = root_dir / "PaddedTexture"
         output_dir = root_dir / "HighRes"
-        seam_path = root_dir / "NormalizedTexture" / "foo.txt"
         process_file = partial(
             downsample_mesh,
-            seam_path=seam_path,
             mlx_script_paths=[MLX_SCRIPTS["downsample_hires"]],
         )
     elif args.operation == "downsample_fullres":
         #
         input_dir = root_dir / "PaddedTexture"
         output_dir = root_dir / "FullRes"
-        seam_path = root_dir / "NormalizedTexture" / "foo.txt"
         process_file = partial(
             downsample_mesh,
-            seam_path=seam_path,
             mlx_script_paths=[MLX_SCRIPTS["downsample_fullres"]],
         )
     elif args.operation == "align_meshes":

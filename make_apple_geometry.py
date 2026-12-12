@@ -305,15 +305,14 @@ def _create_apple_bottom(
 
 def _top_uv(
     point: tuple[float, float, float],
-    center: tuple[float, float],
     ring_radius: float
 ) -> tuple[float, float]:
     in_zero_to_one = np.hypot(point[0], point[2]) / ring_radius
     #in_zero_to_one = in_zero_to_one ** 2
     theta = math.atan2(point[2], point[0])
     scale = in_zero_to_one * texture_map_labels.circle_radii
-    u = center[0] + np.cos(theta) * scale
-    v = center[1] + np.sin(theta) * scale
+    u = texture_map_labels.circle_centers[1, 0] + np.cos(theta) * scale
+    v = texture_map_labels.circle_centers[1, 1] + np.sin(theta) * scale
     return u, v
 
 
@@ -333,20 +332,7 @@ def _middle_uv(
     
     # Unsquish the height direction a bit using a sigmoid curve for better distribution
     height_zero_to_one = (top_y - point[1]) / (top_y - bottom_y)
-    max_sigmoid = _sigmoid(1.0)
-    min_sigmoid = _sigmoid(0.0)
-    height_zero_to_one_sigmoid = (_sigmoid(height_zero_to_one) - min_sigmoid) / (max_sigmoid - min_sigmoid)
-    # Shifting the longitude so that theta = 0 aligns with the seam
-    assert 0 <= height_zero_to_one_sigmoid <= 1, f"height_zero_to_one={height_zero_to_one_sigmoid}"
-    assert 0 <= longitude <= 1, f"longitude={longitude}"
-    x = _UV_PADDING + longitude * (1.0 - 2.0 * _UV_PADDING)
-    y = _UV_PADDING + height_zero_to_one_sigmoid * (1.0 - 2.0 * _UV_PADDING)
-    assert _UV_PADDING <= x <= 1.0 - _UV_PADDING and _UV_PADDING <= y <= 1.0 - _UV_PADDING, f"x={x}, y={y}"
-    # Rotate 45 degrees and scale to fit in diamond
-    diag_edge_length = math.sqrt(0.5**2 + 0.5**2)
-    x_rot = (x - 0.5) * diag_edge_length * math.cos(math.pi / 4) - (y - 0.5) * diag_edge_length * math.sin(math.pi / 4) + 0.5
-    y_rot = (x - 0.5) * diag_edge_length * math.sin(math.pi / 4) + (y - 0.5) * diag_edge_length * math.cos(math.pi / 4) + 0.5
-    return x_rot, y_rot
+    return texture_map_labels.map_square_to_diamond(longitude, height_zero_to_one)
 
 
 def _bottom_uv(
@@ -365,7 +351,9 @@ def _bottom_uv(
         scale = in_zero_one * (outer_radius) + (1 - in_zero_one) * (outer_radius * 0.5)
 
     assert 0 <= scale <= outer_radius + 0.0001, f"scale={scale}"
-    return texture_map_labels.circle_centers[1, 0] + np.cos(theta) * scale, texture_map_labels.circle_centers[1, 1] + np.sin(theta) * scale
+    u = texture_map_labels.circle_centers[0, 0] + np.cos(theta) * scale
+    v = texture_map_labels.circle_centers[0, 1] + np.sin(theta) * scale
+    return u, v
 
 
 def _longitude(point: tuple[float, float, float]) -> float:
@@ -431,11 +419,11 @@ def _write_texture_map(
                     color = (144, 238, 144)
                 elif abs(u + v - 0.5) <= _SEAM_LINE_HALF_WIDTH * math.sqrt(2):
                     color = (173, 216, 230)
-            if (u - texture_map_labels.circle_centers[0, 0]) ** 2 + (v - texture_map_labels.circle_centers[0, 1]) ** 2 <= radius**2:
+            if (u - texture_map_labels.circle_centers[1, 0]) ** 2 + (v - texture_map_labels.circle_centers[0, 1]) ** 2 <= radius**2:
                 color = (0, 255, 0)
-            if (u - texture_map_labels.circle_centers[1, 0]) ** 2 + (v - texture_map_labels.circle_centers[1, 1]) ** 2 <= radius**2:
+            if (u - texture_map_labels.circle_centers[0, 0]) ** 2 + (v - texture_map_labels.circle_centers[1, 1]) ** 2 <= radius**2:
                 color = (100, 50, 228)
-                if (u - texture_map_labels.circle_centers[1, 0]) ** 2 + (v - texture_map_labels.circle_centers[1, 1]) ** 2 <= texture_map_labels.calyx_radii**2:
+                if (u - texture_map_labels.circle_centers[0, 0]) ** 2 + (v - texture_map_labels.circle_centers[1, 1]) ** 2 <= texture_map_labels.calyx_radii**2:
                     color = (50, 100, 228)
             for center in (texture_map_labels.circle_centers[0, :], texture_map_labels.circle_centers[1, :]):
                 du, dv = u - center[0], v - center[1]
@@ -599,7 +587,7 @@ def _write_obj_with_uv(
             for v_id, vertex in enumerate(face):
                 point = ms.points[vertex]
                 if is_top:
-                    uv = _top_uv(point, texture_map_labels.circle_centers[0, :], top_radius)
+                    uv = _top_uv(point, top_radius)
                 elif is_bottom:
                     uv = _bottom_uv(point, ring_radius=bottom_radius, calyx_radius=calyx_radius)
                 else:
@@ -767,16 +755,14 @@ def _main(argv=None):
     parser.add_argument('--variety', default='random', help='random or a named cultivar')
     parser.add_argument('--n_samples', default=64, type=int)
     parser.add_argument('--blemishes', type=float, default=0.20)
-    parser.add_argument('--output-file', default='/Users/cindygrimm/PycharmProjects/data/ScannedModels/Canonical/apple.obj', help='Path to the output OBJ mesh')
+    parser.add_argument('--output-file', default='./DataCanonical/apple.obj', help='Path to the output OBJ mesh')
     args = parser.parse_args(argv)
 
     output_path = Path(args.output_file)
-    #for n_samples, tag in ((15, "lowres"), (33, "hires"), (60, "fullres")):
-    n_samples = 60
-    tag = "fullres"
-    output_path_tagged = output_path.with_name(output_path.stem + f"_{tag}.obj")
-    mesh = _create_apple(n_samples=n_samples, output_path=output_path_tagged)
-    check_topology(output_path_tagged, output_path_tagged, mesh=mesh)
+    for n_samples, tag in ((15, "lowres"), (33, "hires"), (60, "fullres")):
+        output_path_tagged = output_path.with_name(output_path.stem + f"_{tag}.obj")
+        mesh = _create_apple(n_samples=n_samples, output_path=output_path_tagged)
+        # check_topology(output_path_tagged, output_path_tagged, mesh=mesh)
 
 
 if __name__ == '__main__':

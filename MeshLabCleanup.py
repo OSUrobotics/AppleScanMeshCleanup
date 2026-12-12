@@ -293,7 +293,7 @@ def _reorient_mesh(output_path: Path, seam_path: Path) -> tuple[Path, SeamTopolo
 
 
 def downsample_mesh(
-    input_path: Path, output_path: Path, seam_path: Path, mlx_script_paths: list[Path]
+    input_path: Path, output_path: Path, mlx_script_paths: list[Path]
 ) -> Path:
     """ Downsamples the mesh and its texture based on the provided Meshlab filter scripts. 
     Called by the three different downsample routines: downsample, downsample_fullres, and downsample_hires."""
@@ -301,7 +301,6 @@ def downsample_mesh(
     print("Original textured mesh topology")
     print_mesh_topology(input_path)
 
-    seam_path = seam_path.with_name(input_path.stem + "_seam_topology.json")
     input_texture_path = input_path.with_name(input_path.stem + ".jpg")
 
     for mlx_script_path in mlx_script_paths:
@@ -313,21 +312,32 @@ def downsample_mesh(
 
         _run_meshlab_filter_script(input_path, output_path, mlx_script_path)
 
-        _, seam_topology = _reorient_mesh(output_path=output_path, seam_path=seam_path)
         if tag == "lowres":
+            # Calyx has been removed, use that seam path
+            seam_path = input_path.parent / "CalyxRemoved" / "foo.txt"
+
             # Instead of just copying the file, downsample it by quarter
             with Image.open(input_texture_path) as img:
                 img = img.resize((img.width // 2, img.height // 2), Image.LANCZOS)
                 img = img.resize((img.width // 2, img.height // 2), Image.LANCZOS)
                 img.save(output_texture_path)
         elif tag == "hires":
+            # Last saved seam was in NormalizedTexture
+            seam_path = input_path.parent / "NormalizedTexture" / "foo.txt"
+
             # Instead of just copying the file, downsample it by half
             with Image.open(input_texture_path) as img:
                 img = img.resize((img.width // 2, img.height // 2), Image.LANCZOS)
                 img.save(output_texture_path)
         else:
+            # Last saved seam was in NormalizedTexture
+            seam_path = input_path.parent / "NormalizedTexture" / "foo.txt"
+
+            # Keep the original texture map
             shutil.copyfile(input_texture_path, output_texture_path)
 
+        # Reorient the mesh so the top is at the origin, extending down the y axis
+        _, seam_topology = _reorient_mesh(output_path=output_path, seam_path=seam_path)
         print("Downsampled textured mesh topology")
         print_mesh_topology(output_path)
     return output_path
